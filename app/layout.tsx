@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Sora } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import Footer from "./_components/Footer";
 import AuthProvider from "./_providers/auth";
@@ -11,9 +11,10 @@ import ThemeSync from "./_components/ThemeSync";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Analytics } from "@vercel/analytics/react";
 
-const sora = Sora({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800"],
+// Served from the repo, so a build doesn't depend on Google Fonts being up.
+const sora = localFont({
+  src: "./_fonts/sora-latin.woff2",
+  weight: "100 800",
   variable: "--font-sora",
   display: "swap",
 });
