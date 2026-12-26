@@ -112,7 +112,10 @@ const CheckoutDialog = ({
       initiate("PIX")
         .then((result) => {
           setPixPayment(result.payment);
-          setInitialized((s) => ({ ...s, pix: true }));
+          // The server keeps one payable intent per booking/order, so opening
+          // one method closes the other. Coming back to a tab must open it again.
+          setCardClientSecret(null);
+          setInitialized({ pix: true, card: false });
         })
         .catch((err) => {
           toast.error(err instanceof Error ? err.message : "Erro ao gerar PIX");
@@ -126,7 +129,8 @@ const CheckoutDialog = ({
         .then((result) => {
           if (!result.clientSecret) throw new Error("Stripe não retornou clientSecret");
           setCardClientSecret(result.clientSecret);
-          setInitialized((s) => ({ ...s, card: true }));
+          setPixPayment(null);
+          setInitialized({ pix: false, card: true });
         })
         .catch((err) => {
           toast.error(err instanceof Error ? err.message : "Erro ao iniciar cartão");
@@ -189,11 +193,11 @@ const CheckoutDialog = ({
           className="mt-2"
         >
           <TabsList className="w-full">
-            <TabsTrigger value="pix" className="flex-1">
+            <TabsTrigger value="pix" className="flex-1" disabled={loading}>
               <QrCodeIcon size={16} />
               PIX
             </TabsTrigger>
-            <TabsTrigger value="card" className="flex-1">
+            <TabsTrigger value="card" className="flex-1" disabled={loading}>
               <CreditCardIcon size={16} />
               Cartão
             </TabsTrigger>

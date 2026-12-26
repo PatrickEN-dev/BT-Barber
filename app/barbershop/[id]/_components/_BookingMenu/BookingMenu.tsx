@@ -8,7 +8,7 @@ import TimeListComponent from "./TimeListComponent";
 import { Barbershop } from "@prisma/client";
 import { Button } from "@/app/_components/ui/button";
 import ServiceCardDetails from "./ServiceCardDetails";
-import { format } from "date-fns";
+import { format, startOfDay } from "date-fns";
 import { saveBooking } from "../../_actions/saveBooking";
 import { BookingSlotTakenError } from "../../_actions/_errors";
 import { useLoading } from "@/app/_providers/loading";
@@ -59,7 +59,11 @@ const BookingMenu = ({ barbershop }: IBookingMenuProps) => {
     if (!date || !selectedBarber) return;
 
     const refreshAvailableHours = async () => {
-      const dayBookingsData = await getDayBookings(barbershop.id, date, selectedBarber.id);
+      const dayBookingsData = await getDayBookings(
+        barbershop.id,
+        startOfDay(date),
+        selectedBarber.id
+      );
       setDayBookings(dayBookingsData);
     };
 

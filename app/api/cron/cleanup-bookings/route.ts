@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
-import { logInfo } from "@/app/_lib/log";
+import { logError, logInfo } from "@/app/_lib/log";
+import { closeOpenPayment, OPEN_STATUSES } from "@/app/_lib/payments/lifecycle";
 import { db } from "@/app/_lib/prisma";
 
 export const runtime = "nodejs";
@@ -40,6 +41,9 @@ export const dynamic = "force-dynamic";
  */
 const GRACE_MS = 15 * 60 * 1000;
 
+/** Each booking may need a Stripe call, so keep a run well under the function timeout. */
+const BATCH_SIZE = 50;
+
 export async function POST(req: Request) {
   const auth = req.headers.get("authorization");
   const expected = `Bearer ${process.env.CRON_SECRET}`;
@@ -49,30 +53,44 @@ export async function POST(req: Request) {
 
   const cutoff = new Date(Date.now() - GRACE_MS);
 
-  // Delete bookings where the hold has been expired for a while AND no
-  // payment was confirmed. Excludes payments still in PENDING (they may yet
-  // confirm) — only deletes when payment is null or in a terminal-failed
-  // state. The unique constraint on (barberId, date) frees up automatically
-  // once the row is gone.
-  const result = await db.booking.deleteMany({
+  const expired = await db.booking.findMany({
     where: {
       holdUntil: { lt: cutoff },
       OR: [
         { payment: { is: null } },
-        {
-          payment: {
-            status: { in: ["EXPIRED", "FAILED", "CANCELED", "REFUNDED"] },
-          },
-        },
+        { payment: { status: { notIn: ["PAID", "PARTIAL_REFUND"] } } },
       ],
     },
+    include: { payment: true },
+    orderBy: { holdUntil: "asc" },
+    take: BATCH_SIZE,
   });
 
-  if (result.count > 0) {
-    logInfo("cron-cleanup", "freed expired booking holds", { deleted: result.count });
+  let deleted = 0;
+  for (const booking of expired) {
+    try {
+      // An abandoned card form never fails or expires by itself: its payment
+      // stays PENDING. Close it, so the slot can be freed and nobody can pay
+      // for a booking that is gone.
+      if (booking.payment && OPEN_STATUSES.includes(booking.payment.status)) {
+        if ((await closeOpenPayment(booking.payment)) === "paid") continue;
+      }
+      // The customer may have come back and renewed the hold in the meantime.
+      const { count } = await db.booking.deleteMany({
+        where: { id: booking.id, holdUntil: { lt: cutoff } },
+      });
+      deleted += count;
+    } catch (err) {
+      // One bad booking must not keep the others blocked. Next run retries it.
+      logError("cron-cleanup", err, { bookingId: booking.id });
+    }
   }
 
-  return NextResponse.json({ deleted: result.count });
+  if (deleted > 0) {
+    logInfo("cron-cleanup", "freed expired booking holds", { deleted });
+  }
+
+  return NextResponse.json({ deleted });
 }
 
 // Allow GET for ad-hoc invocation from a browser/curl in dev. Production

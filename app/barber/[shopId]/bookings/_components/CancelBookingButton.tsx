@@ -49,7 +49,8 @@ const CancelBookingButton = ({ shopId, bookingId, clientName }: IProps) => {
         <AlertDialogHeader>
           <AlertDialogTitle>Cancelar agendamento?</AlertDialogTitle>
           <AlertDialogDescription>
-            O agendamento de {clientName || "este cliente"} será removido.
+            O agendamento de {clientName || "este cliente"} será removido. Se ele já pagou pelo app,
+            recebe de volta o valor integral dos serviços.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

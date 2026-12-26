@@ -12,6 +12,13 @@ pnpm dev                    # next dev on :3000
 pnpm build                  # next build
 pnpm start                  # next start
 pnpm lint                   # next lint (eslint-config-next)
+pnpm typecheck              # tsc --noEmit
+
+# Tests
+pnpm test:db                # starts the test Postgres (Docker, port 5433) and applies the migrations
+pnpm test                   # unit + integration
+pnpm test:unit              # unit only, needs no database
+pnpm test:coverage          # what CI runs
 
 # Prisma / DB
 pnpm prisma migrate dev               # create/apply a migration locally
@@ -23,7 +30,13 @@ npx ts-node prisma/seed-products.ts --reset    # wipes OrderItem + Order + Produ
 pnpm prisma studio                    # GUI for the DB
 ```
 
-There are no automated tests in this repo — `pnpm lint` and a manual run of `pnpm dev` are the verification steps.
+### Tests
+
+- `tests/unit/` — pure rules: fees, refund policy, time slots. Runs in the `America/Sao_Paulo` time zone.
+- `tests/integration/` — server actions, the Stripe webhook and the cron against a **real Postgres**, in UTC like production. Only the session and the Next.js cache are mocked.
+- `tests/support/fake-stripe.ts` — an in-memory Stripe on a local port. The real SDK talks to it through `STRIPE_API_BASE` (ignored with a live key). Events are queued, so a test chooses when and in which order they arrive (`deliver`, `deliverAll`).
+- The integration tests wipe every table, so they refuse a database whose name doesn't end in `_test`. They never read `DATABASE_URL` from `.env`.
+- A change to payments, bookings, stock or access control needs a test. Prefer asserting on the outcome (`stripeApi.customerBalance`, rows in the database) over which functions were called.
 
 ## Architecture
 
@@ -94,7 +107,7 @@ This is a SaaS handling user PII, bookings and orders. The threat model + invari
 - Existing patterns to copy:
   - User-scoped reads (e.g. `findConfirmedBookings`, `findUserOrders`): `requireOwnUserId(userId)` style — fetch session, fail if `session.user.id !== userId`.
   - Shop-scoped reads (e.g. `findShopOrders`): inline `db.barbershop.findFirst({ where: { id, ownerId } })` ownership check, OR call `requireShopAccess(shopId)` from `app/admin/_utils/requireOwner.ts` (cached per request).
-  - Single-resource mutations (cancel, update, delete): scope the `where` clause atomically and check the affected row count when possible (see `cancelBooking`).
+  - Single-resource mutations (cancel, update, delete): scope the `where` clause atomically and check the affected row count when possible (see the stock update in `createOrder`).
 
 **3. Input validation lives in the server action**, not in the client form. Validate length, type, ranges, and **URL protocol** (`http:`/`https:` only) for any user-supplied URL — owners paste image URLs and `javascript:`/`data:` URIs would otherwise reach `<Image>`.
 
@@ -108,7 +121,7 @@ This is a SaaS handling user PII, bookings and orders. The threat model + invari
 
 **6. Audit log** (`app/_lib/audit.ts` + `AuditLog` table). Mutations write a fire-and-forget audit record with `userId`, `action`, optional `barbershopId` + `targetType` + `targetId` + `metadata`. Helper **never throws** (audit failures are logged but don't break the action). Currently instrumented on: `BOOKING_CREATE`/`CANCEL`, `ORDER_CREATE`/`STATUS_UPDATE`/`CANCEL`, `PRODUCT_CREATE`/`UPDATE`/`TOGGLE_ACTIVE`/`DELETE`, `SHOP_SETTINGS_UPDATE`, `SERVICE_CREATE`/`UPDATE`/`DELETE`. Read via Prisma Studio for now (no admin UI yet).
 
-**7. Rate limiting** (`app/_lib/rateLimit.ts` + `RateLimit` table). Postgres-backed (no Redis dep) — atomic counter per `key`, expires on a sliding window inside a Serializable transaction. Throws `RateLimitExceededError` (extends Error) when budget exhausted; the message includes `retryAfterSeconds`. Apply with `await rateLimit(key, { max, windowMs })`. Conventions:
+**7. Rate limiting** (`app/_lib/rateLimit.ts` + `RateLimit` table). Postgres-backed (no Redis dep) — one atomic `INSERT ... ON CONFLICT` per call, fixed window per `key`. Throws `RateLimitExceededError` (extends Error) when budget exhausted; the message includes `retryAfterSeconds`. Apply with `await rateLimit(key, { max, windowMs })`. Conventions:
   - User-scoped key: `user:${session.user.id}:actionName`. Current limits: `cancelBooking` 10/min, `cancelOrder` 20/min, `createOrder` 15/min, `saveBooking` 10/min, `updateOrderStatus` 60/min (admin can do bulk).
   - Shop-scoped key: `shop:${shopId}:productMutate` 30/min (covers create/update/toggle/delete combined), `shop:${shopId}:serviceMutate` 30/min, `shop:${shopId}:settings` 10/min.
   - The `RateLimit` table grows over time — `cleanupExpiredRateLimits()` is exposed for occasional batch cleanup; call from a cron when traffic justifies it.
@@ -138,9 +151,10 @@ Both `Order` (lojinha) and `Booking` (serviço) support online payment via **PIX
 
 **Server actions** ([app/_actions/payment.ts](app/_actions/payment.ts), [app/_actions/payout.ts](app/_actions/payout.ts)):
 - `quoteCheckoutFee({kind, targetId})` — returns `{ subtotalBRL, feeBRL, totalBRL }` for the UI to display before the user clicks pay. No DB writes; no Stripe call.
-- `createOrderCheckout({orderId, method})` / `createBookingCheckout({bookingId, method})` — creates a Stripe `PaymentIntent` for `total` (= subtotal + fee), persists Payment row with all 3 amounts. Reuses existing PENDING payment if user reopens the dialog.
-- `getPaymentStatus(paymentId)` — polling fallback in case the webhook is slow. Calls `stripe.paymentIntents.retrieve` and forwards status if it advanced past PENDING.
+- `createOrderCheckout({orderId, method})` / `createBookingCheckout({bookingId, method})` — thin wrappers over `openCheckout` ([app/_lib/payments/checkout.ts](app/_lib/payments/checkout.ts)): creates a Stripe `PaymentIntent` for `total` (= subtotal + fee) and persists the Payment row. **Invariant: at most one payable intent per booking/order.** Reopening the dialog reuses the intent; switching method, changing the amount or an expired Pix closes the old one first.
+- `getPaymentStatus(paymentId)` — polling fallback in case the webhook is slow. Asks Stripe and applies the same transition as the webhook.
 - `cancelBookingWithRefund(bookingId)` — customer-facing booking cancel. Refund tier applies to **subtotal only**: `≥24h before → 100%` / `2–24h → 50% (other 50% retained by shop as cancellation fee)` / `<2h → 0% (full subtotal kept by shop)`. **Platform fee is always retained**. Issues partial Stripe refund with `amount: refundCents`; webhook flips Payment to REFUNDED/PARTIAL_REFUND.
+- `cancelShopBooking` / `cancelBarberBooking` — the shop cancels: always 100% of the subtotal back, only before the booking time. All three share `cancelBookingAndSettle` ([app/_lib/payments/cancelBooking.ts](app/_lib/payments/cancelBooking.ts)), which closes or refunds the payment **before** deleting the booking.
 - `markBookingNoShow(bookingId)` — owner-only, post-booking-time. Sets `Booking.noShow = true`, retains 100% of payment as no-show fee.
 - `refundPaymentByOwner(paymentId)` — manual override for owners; refunds whatever's left after partial refunds.
 - `getShopBalance(shopId)` — owner-facing aggregation: `pendingBRL` = `totalEarned - totalPaidOut`. Used by `/admin/[shopId]/payouts` page.
@@ -148,15 +162,17 @@ Both `Order` (lojinha) and `Booking` (serviço) support online payment via **PIX
 
 **Webhook** ([app/api/webhooks/stripe/route.ts](app/api/webhooks/stripe/route.ts)):
 - Endpoint: `/api/webhooks/stripe`. Verifies HMAC signature with `STRIPE_WEBHOOK_SECRET`.
-- **Idempotent two ways**: dedup by `event.id` via `WebhookEvent` insert (returns early on P2002), AND every handler only transitions forward (PENDING → PAID never goes backward).
+- **Idempotent two ways**: dedup by `event.id` via `WebhookEvent` insert (returns early on P2002), AND `Payment.status` only changes through [app/_lib/payments/lifecycle.ts](app/_lib/payments/lifecycle.ts), which allows forward transitions only. Stripe doesn't guarantee event order, so never write `status` directly.
 - On handler error, deletes the dedup row so Stripe's retry can re-process.
 - Handles `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`, `charge.refunded`.
 - On `payment_intent.succeeded` for an Order, automatically transitions `Order.status` from PENDING → CONFIRMED.
 - On `payment_intent.succeeded` for a Booking, clears `holdUntil` (booking is now permanent).
+- On `payment_intent.succeeded` for a booking or order that is already gone, refunds everything, platform fee included.
+- `payment_intent.payment_failed` is also how Stripe reports an **expired Pix**: the order is cancelled and its stock returned. A declined card keeps the order, since it can be tried again.
 - Dev: run `stripe listen --forward-to localhost:3000/api/webhooks/stripe` — the CLI prints the `whsec_*` secret to put in `STRIPE_WEBHOOK_SECRET`.
 
 **Hold cleanup** ([app/api/cron/cleanup-bookings/route.ts](app/api/cron/cleanup-bookings/route.ts)):
-- Deletes bookings where `holdUntil < now()` AND no payment confirmed.
+- Frees bookings whose hold ended 15+ minutes ago without a confirmed payment. Closes the open PaymentIntent first (an abandoned card form stays PENDING forever).
 - Auth: `Authorization: Bearer $CRON_SECRET` header.
 - Scheduled by [vercel.json](vercel.json) every 5 minutes (`*/5 * * * *`). Vercel auto-injects `Authorization: Bearer ${CRON_SECRET}` on scheduled runs when the env var is set, so the route handler's bearer check works out of the box on Vercel. On other hosts, point any cron (cron-job.org, GitHub Actions, etc.) at `/api/cron/cleanup-bookings` with the same header.
 
@@ -174,7 +190,7 @@ Both `Order` (lojinha) and `Booking` (serviço) support online payment via **PIX
 - Histórico de Payout entries with date + amount + notes.
 - Linked from AdminHeader Sheet (mobile) and DesktopTopNav (desktop). Not in AdminBottomNav (already at 6 items).
 
-**Cancellation policy hard-coded constants** in `app/_actions/payment.ts`:
+**Cancellation policy hard-coded constants** in `app/_lib/payments/refundPolicy.ts`:
 - `HOURS_BEFORE_FULL_REFUND = 24`
 - `HOURS_BEFORE_HALF_REFUND = 2`
 - `HOLD_DURATION_MS = 30 * 60 * 1000` (in `saveBooking`)
@@ -343,12 +359,11 @@ If you add a new server action that returns rows with decimal fields, run them t
 
 ### Booking timeslots
 
-`app/barbershop/[id]/_helpers/hours.ts` (`generateDayTimeList`) hardcodes a **45-minute interval** ending at **21:00**, starting one hour after "now". Two known caveats if you touch this:
+`app/barbershop/[id]/_helpers/hours.ts` (`getAvailableSlots`) offers **45-minute slots from 09:00 to 21:00**, in the customer's time zone, with at least one hour of notice. The hours are global constants — should be per-barbershop config eventually.
 
-- The 45-min/21:00 are global constants — should be per-barbershop config eventually.
-- The "start" is always relative to *now*, not to the picked date. So picking a future day still starts the slot list at "1h from current wall-clock time" instead of opening hour. UX bug, not yet fixed.
+`saveBooking` drops seconds and milliseconds before writing: the unique constraints compare the exact instant, so without that two bookings for "17:00" could both be accepted.
 
-Slot conflicts are computed per-barber: `getDayBookings(barbershopId, date, barberId)` filters by `barberId` when one is passed. A booking with barber A at 14:00 does NOT block barber B at 14:00 — the calendar correctly shows different availability per barber.
+Slot conflicts are computed per-barber: `getDayBookings(barbershopId, dayStart, barberId)` returns only the taken times. `dayStart` is midnight in the browser, because the server runs in UTC and can't know the customer's day. A booking with barber A at 14:00 does NOT block barber B at 14:00 — the calendar correctly shows different availability per barber.
 
 ### Images
 
@@ -371,7 +386,7 @@ Add new hosts to `next.config.mjs` only when they're under your control or part 
 
 ### UI primitives & visual conventions
 
-- **Font:** `Sora` (variable + 6 weights), exposed as `--font-sora` and consumed via `font-sans` / `font-display` in `tailwind.config.ts`.
+- **Font:** `Sora` (variable, self-hosted in `app/_fonts/`), exposed as `--font-sora` and consumed via `font-sans` / `font-display` in `tailwind.config.ts`.
 - **Border radius:** base `--radius: 0.75rem`, with extended scale (`xl` = 1rem, `2xl` = 1.25rem, `3xl` = 1.75rem). Cards default to `rounded-2xl`, buttons to `rounded-xl`, product/barbershop cards to `rounded-3xl`.
 - **Shadows (multi-layer for natural depth):** `shadow-soft` (1 layer subtle), `shadow-card` (3 layers), `shadow-card-hover` (3 layers amplified), `shadow-floating` (heavier — for floating buttons), `shadow-glow` (ring + accent glow — for focused inputs and logo hover), `shadow-inset-highlight` (subtle 1px top inset). Defined in `tailwind.config.ts`.
 - **Animations:** `animate-fade-in`, `animate-slide-up`, `animate-slide-down`, `animate-scale-in`, `animate-shimmer`, `animate-float`, all using easing `cubic-bezier(0.16, 1, 0.3, 1)` (exposed as `ease-smooth` utility). Pages cascade their entry with `style={{ animationDelay: \`${i * 60}ms\` }}` for staggered reveals.
