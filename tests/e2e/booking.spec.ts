@@ -24,10 +24,14 @@ test("a customer books a time, pays with Pix and finds the booking", async ({
   await loginAs(shop.ana);
   const checkout = await openCheckout(page, shop);
 
+  await expect(checkout.getByRole("heading", { name: "Finalizar pagamento" })).toBeInViewport();
   await expect(checkout.getByText("R$ 50,00")).toBeVisible();
   await expect(checkout.getByText("+ R$ 2,50")).toBeVisible();
   await expect(checkout.getByText("R$ 52,50")).toBeVisible();
   await expect(checkout.getByRole("textbox")).toHaveValue(/fake-pix/);
+  // Zero when the browser refused to load the image.
+  const qrCode = checkout.getByRole("img", { name: "QR Code PIX" });
+  await expect.poll(() => qrCode.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
 
   // The customer pays in their bank app.
   const [intent] = stripeApi.payableIntents;

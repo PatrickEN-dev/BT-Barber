@@ -45,6 +45,9 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     await page.route("https://js.stripe.com/**", (route) =>
       route.fulfill({ contentType: "text/javascript", body: STRIPE_JS_STUB })
     );
+    await page.route("https://qr.stripe.com/**", (route) =>
+      route.fulfill({ path: "public/images/01.png" })
+    );
     await use(page);
   },
 

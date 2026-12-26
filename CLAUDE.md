@@ -204,7 +204,7 @@ Per-shop overrides are a future feature.
 - `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` (`pk_test_*` / `pk_live_*`)
 - `CRON_SECRET` — bearer token for `/api/cron/*` endpoints. Generate with `openssl rand -hex 32`. On Vercel, setting this is enough — Vercel cron auto-attaches the header.
 - `PLATFORM_ADMIN_EMAILS` — comma-separated allowlist of platform-admin emails. Required for `recordPayout` to work in prod.
-- CSP in `next.config.mjs` allows `js.stripe.com`, `api.stripe.com`, `hooks.stripe.com`, `m.stripe.network`. Don't remove without verifying card flow.
+- CSP in `next.config.mjs` allows `js.stripe.com`, `api.stripe.com`, `hooks.stripe.com`, `m.stripe.network`, and images from `*.stripe.com` (the Pix QR code). Don't remove without verifying card flow.
 
 **Legal pages.** [app/termos/page.tsx](app/termos/page.tsx), [app/privacidade/page.tsx](app/privacidade/page.tsx), and [app/cancelamento/page.tsx](app/cancelamento/page.tsx) all share [app/(legal)/_components/LegalPage.tsx](app/(legal)/_components/LegalPage.tsx) which provides the typography wrapper. Linked from `<CheckoutDialog>` (privacy + terms before pay button, cancellation policy collapsible) and the global `<Footer>`. Placeholders inside `[...]` (CNPJ, razão social, foro, e-mails de DPO/contato) need to be filled before going live.
 
