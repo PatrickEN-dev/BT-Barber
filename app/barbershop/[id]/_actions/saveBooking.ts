@@ -1,12 +1,14 @@
 "use server";
 
 import { Prisma } from "@prisma/client";
+import { startOfMinute } from "date-fns";
 import { revalidatePath } from "next/cache";
 import { getServerSession } from "next-auth";
 
 import { UnauthorizedError } from "@/app/_actions/_errors";
 import { authOptions } from "@/app/_lib/auth";
 import { audit } from "@/app/_lib/audit";
+import { SETTLED_STATUSES } from "@/app/_lib/payments/lifecycle";
 import { db } from "@/app/_lib/prisma";
 import { rateLimit } from "@/app/_lib/rateLimit";
 
@@ -37,7 +39,7 @@ export const saveBooking = async ({
   barbershopId,
   barberId,
   userId,
-  date,
+  date: requestedDate,
   serviceIds,
 }: ISaveBookingProps): Promise<SaveBookingResult> => {
   // Auth + IDOR guard: never trust the userId param. Derive it from the session
@@ -56,6 +58,19 @@ export const saveBooking = async ({
     throw new Error("Máximo 20 serviços por reserva.");
   }
 
+  // Drop seconds and milliseconds. The unique constraints compare the exact
+  // instant, so 17:00:12 and 17:00:48 would both be accepted for one slot.
+  const date = startOfMinute(requestedDate);
+  if (Number.isNaN(date.getTime()) || date <= new Date()) {
+    throw new Error("Escolha um horário futuro.");
+  }
+
+  const barber = await db.barber.findFirst({
+    where: { id: barberId, barbershopId },
+    select: { id: true },
+  });
+  if (!barber) throw new Error("Esse barbeiro não atende nesta barbearia.");
+
   // Bloqueia se cair dentro de uma janela de indisponibilidade do barbeiro
   const blocked = await db.barberBlock.findFirst({
     where: {
@@ -69,13 +84,14 @@ export const saveBooking = async ({
     throw new BookingSlotTakenError();
   }
 
-  // Snapshot service prices for totaling. Verify they all belong to the same shop.
+  // Snapshot service prices for totaling. Each service must belong to this shop
+  // and be offered by this barber (Barber <-> Service is many-to-many).
   const services = await db.service.findMany({
-    where: { id: { in: serviceIds }, barbershopId },
+    where: { id: { in: serviceIds }, barbershopId, Barbers: { some: { id: barberId } } },
     select: { id: true, price: true },
   });
   if (services.length !== serviceIds.length) {
-    throw new Error("Algum serviço não pertence a essa barbearia.");
+    throw new Error("Algum serviço não é oferecido por esse barbeiro.");
   }
   const total = services.reduce((sum, s) => sum + Number(s.price), 0);
 
@@ -110,13 +126,21 @@ export const saveBooking = async ({
       });
       if (
         existing &&
-        existing.userId === userId &&
-        (!existing.payment || existing.payment.status !== "PAID")
+        existing.barbershopId === barbershopId &&
+        (!existing.payment || !SETTLED_STATUSES.includes(existing.payment.status))
       ) {
-        // Refresh the hold window so the user has a fresh 30min to pay.
+        // Refresh the hold window so the user has a fresh 30min to pay, and
+        // keep the services in sync with what they picked this time: the price
+        // charged at checkout comes from these rows.
         await db.booking.update({
           where: { id: existing.id },
-          data: { holdUntil },
+          data: {
+            holdUntil,
+            services: {
+              deleteMany: {},
+              create: serviceIds.map((serviceId) => ({ serviceId })),
+            },
+          },
         });
         return { bookingId: existing.id, total: total.toFixed(2), isNew: false };
       }

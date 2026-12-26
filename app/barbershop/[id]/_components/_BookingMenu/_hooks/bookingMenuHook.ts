@@ -4,14 +4,14 @@ import { useMemo } from "react";
 import useBarbershopServices from "../../_ServiceComponent/model";
 import { useLoading } from "@/app/_providers/loading";
 import { useAuthGuard } from "@/app/_hooks/useAuthGuard";
-import { Booking } from "@prisma/client";
-import { generateDayTimeList } from "../../../_helpers/hours";
-import { setHours, setMinutes } from "date-fns";
+import { getAvailableSlots } from "../../../_helpers/hours";
+import { setHours, setMinutes, startOfDay } from "date-fns";
 import { create } from "zustand";
 
 interface IDayBookingsStore {
-  dayBookings: Booking[];
-  setDayBookings: (dayBookings: Booking[]) => void;
+  /** Start times already taken with the selected barber. */
+  dayBookings: Date[];
+  setDayBookings: (dayBookings: Date[]) => void;
 }
 
 export const dayBookingsStore = create<IDayBookingsStore>((set) => ({
@@ -34,15 +34,7 @@ const useBookingMenu = () => {
   };
 
   const timeList = useMemo(
-    () =>
-      date
-        ? generateDayTimeList(date).filter((time) => {
-            const [hh, mm] = time.split(":").map(Number);
-            return !dayBookings.some(
-              (b) => b.date.getHours() === hh && b.date.getMinutes() === mm
-            );
-          })
-        : [],
+    () => (date ? getAvailableSlots(date, dayBookings) : []),
     [date, dayBookings]
   );
 
@@ -56,7 +48,7 @@ const useBookingMenu = () => {
 
   const formatBookingDate = (d: Date, h: string): Date => {
     const [hh, mm] = h.split(":").map(Number);
-    return setMinutes(setHours(d, hh), mm);
+    return setMinutes(setHours(startOfDay(d), hh), mm);
   };
 
   return {
