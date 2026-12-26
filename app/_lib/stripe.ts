@@ -13,6 +13,22 @@ if (!process.env.STRIPE_SECRET_KEY) {
  */
 const globalForStripe = globalThis as unknown as { stripe?: Stripe };
 
+/**
+ * The automated tests run against a local fake of the Stripe API. Ignored with
+ * a live key, so it can't redirect real payments.
+ */
+const testApiOptions = (): ConstructorParameters<typeof Stripe>[1] => {
+  const base = process.env.STRIPE_API_BASE;
+  if (!base || !process.env.STRIPE_SECRET_KEY?.startsWith("sk_test_")) return {};
+  const { hostname, port, protocol } = new URL(base);
+  return {
+    host: hostname,
+    port,
+    protocol: protocol === "https:" ? "https" : "http",
+    maxNetworkRetries: 0,
+  };
+};
+
 export const stripe =
   globalForStripe.stripe ??
   new Stripe(process.env.STRIPE_SECRET_KEY, {
@@ -22,6 +38,7 @@ export const stripe =
       name: "BT-Barber",
       version: "0.1.0",
     },
+    ...testApiOptions(),
   });
 
 if (process.env.NODE_ENV !== "production") {

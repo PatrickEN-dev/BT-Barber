@@ -1,0 +1,16 @@
+# Throwaway database for the automated tests. Its data lives in memory.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: bt_barber_test
+    ports:
+      - "5433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d bt_barber_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
