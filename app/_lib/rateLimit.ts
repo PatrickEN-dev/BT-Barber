@@ -1,5 +1,3 @@
-import { Prisma } from "@prisma/client";
-
 import { db } from "./prisma";
 
 export class RateLimitExceededError extends Error {
@@ -21,7 +19,9 @@ interface RateLimitOptions {
 }
 
 /**
- * Postgres-backed rate limiter — atomic via row-level lock inside transaction.
+ * Postgres-backed rate limiter. The check and the count happen in one
+ * statement, so requests that arrive together are all counted and none fails
+ * because of the others.
  *
  * Usage inside a server action:
  *   await rateLimit(`user:${userId}:createOrder`, { max: 10, windowMs: 60_000 });
@@ -39,34 +39,30 @@ export const rateLimit = async (
   { max, windowMs }: RateLimitOptions
 ): Promise<void> => {
   const now = new Date();
-  const reset = new Date(now.getTime() + windowMs);
+  // `resetAt` is a timestamp without time zone, in UTC. Text avoids a
+  // conversion through the time zone of the database session.
+  const nowUtc = now.toISOString();
+  const resetUtc = new Date(now.getTime() + windowMs).toISOString();
 
-  await db.$transaction(async (tx) => {
-    const existing = await tx.rateLimit.findUnique({ where: { key } });
+  const [{ count, resetAt }] = await db.$queryRaw<{ count: number; resetAt: Date }[]>`
+    INSERT INTO "RateLimit" AS r ("key", "count", "resetAt")
+    VALUES (${key}, 1, CAST(${resetUtc}::text AS timestamp))
+    ON CONFLICT ("key") DO UPDATE SET
+      "count" = CASE
+        WHEN r."resetAt" < CAST(${nowUtc}::text AS timestamp) THEN 1
+        ELSE r."count" + 1
+      END,
+      "resetAt" = CASE
+        WHEN r."resetAt" < CAST(${nowUtc}::text AS timestamp) THEN EXCLUDED."resetAt"
+        ELSE r."resetAt"
+      END
+    RETURNING "count", "resetAt"`;
 
-    if (!existing || existing.resetAt < now) {
-      // Either no record or the window has expired — reset the counter.
-      await tx.rateLimit.upsert({
-        where: { key },
-        create: { key, count: 1, resetAt: reset },
-        update: { count: 1, resetAt: reset },
-      });
-      return;
-    }
-
-    if (existing.count >= max) {
-      const retryAfter = Math.max(
-        1,
-        Math.ceil((existing.resetAt.getTime() - now.getTime()) / 1000)
-      );
-      throw new RateLimitExceededError(retryAfter);
-    }
-
-    await tx.rateLimit.update({
-      where: { key },
-      data: { count: { increment: 1 } },
-    });
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  if (count > max) {
+    throw new RateLimitExceededError(
+      Math.max(1, Math.ceil((resetAt.getTime() - now.getTime()) / 1000))
+    );
+  }
 };
 
 /**
