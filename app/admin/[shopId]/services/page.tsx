@@ -8,7 +8,8 @@ import PageHeading from "../_components/PageHeading";
 import ServiceFormSheet from "./_components/ServiceFormSheet";
 import ServicesList from "./_components/ServicesList";
 
-const ShopServicesPage = async ({ params }: { params: { shopId: string } }) => {
+const ShopServicesPage = async (props: { params: Promise<{ shopId: string }> }) => {
+  const params = await props.params;
   const services = await listShopServices(params.shopId);
 
   return (

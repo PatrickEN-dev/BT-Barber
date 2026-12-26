@@ -1,5 +1,5 @@
 // Content-Security-Policy baseline. Pragmatic compromise:
-// - 'unsafe-inline' for scripts/styles is required by Next 14's inline boot
+// - 'unsafe-inline' for scripts/styles is required by Next's inline boot
 //   scripts and Tailwind/style libraries that inject <style>.
 // - 'unsafe-eval' only enabled in development (Next dev uses eval for HMR).
 // - Connect/img/font allowed for our known third parties (Supabase, Google
@@ -47,8 +47,6 @@ const securityHeaders = [
 const nextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
-  // Runs instrumentation.ts. On by default from Next 15.
-  experimental: { instrumentationHook: true },
   images: {
     remotePatterns: [
       { hostname: "utfs.io" },

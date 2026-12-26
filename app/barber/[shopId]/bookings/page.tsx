@@ -11,8 +11,8 @@ import BookingsList from "./_components/BookingsList";
 import BookingFilters from "./_components/BookingFilters";
 
 interface IProps {
-  params: { shopId: string };
-  searchParams?: { page?: string; status?: string; range?: string };
+  params: Promise<{ shopId: string }>;
+  searchParams?: Promise<{ page?: string; status?: string; range?: string }>;
 }
 
 const isStatus = (s?: string): s is BarberBookingStatus =>
@@ -21,7 +21,9 @@ const isStatus = (s?: string): s is BarberBookingStatus =>
 const isRange = (s?: string): s is BarberBookingRange =>
   s === "today" || s === "tomorrow" || s === "week" || s === "month" || s === "any";
 
-const BarberBookingsPage = async ({ params, searchParams }: IProps) => {
+const BarberBookingsPage = async (props: IProps) => {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const status: BarberBookingStatus = isStatus(searchParams?.status)
     ? searchParams!.status
     : "upcoming";

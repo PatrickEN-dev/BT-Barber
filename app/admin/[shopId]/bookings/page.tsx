@@ -9,8 +9,8 @@ import BookingsList from "./_components/BookingsList";
 import BookingFilters from "./_components/BookingFilters";
 
 interface IProps {
-  params: { shopId: string };
-  searchParams?: { page?: string; status?: string; barberId?: string; range?: string };
+  params: Promise<{ shopId: string }>;
+  searchParams?: Promise<{ page?: string; status?: string; barberId?: string; range?: string }>;
 }
 
 const isStatus = (s?: string): s is BookingStatus =>
@@ -19,7 +19,9 @@ const isStatus = (s?: string): s is BookingStatus =>
 const isRange = (s?: string): s is BookingRange =>
   s === "today" || s === "tomorrow" || s === "week" || s === "month" || s === "any";
 
-const ShopBookingsPage = async ({ params, searchParams }: IProps) => {
+const ShopBookingsPage = async (props: IProps) => {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const status: BookingStatus = isStatus(searchParams?.status) ? searchParams!.status : "upcoming";
   const range: BookingRange = isRange(searchParams?.range) ? searchParams!.range : "any";
   const barberId = searchParams?.barberId || undefined;

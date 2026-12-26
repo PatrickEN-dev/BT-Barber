@@ -10,10 +10,11 @@ import PageHeading from "../_components/PageHeading";
 import AdminOrdersList from "./_components/AdminOrdersList";
 
 interface IProps {
-  params: { shopId: string };
+  params: Promise<{ shopId: string }>;
 }
 
-const AdminOrdersPage = async ({ params }: IProps) => {
+const AdminOrdersPage = async (props: IProps) => {
+  const params = await props.params;
   const { shop } = await requireShopAccess(params.shopId);
   const orders = await findShopOrders(params.shopId);
 

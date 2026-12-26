@@ -4,7 +4,8 @@ import PageHeading from "@/app/admin/[shopId]/_components/PageHeading";
 import EmptyState from "@/app/admin/[shopId]/_components/EmptyState";
 import ServicesList from "./_components/ServicesList";
 
-const BarberServicesPage = async ({ params }: { params: { shopId: string } }) => {
+const BarberServicesPage = async (props: { params: Promise<{ shopId: string }> }) => {
+  const params = await props.params;
   const services = await listBarberServices(params.shopId);
   const enabledCount = services.filter((s) => s.enabled).length;
 

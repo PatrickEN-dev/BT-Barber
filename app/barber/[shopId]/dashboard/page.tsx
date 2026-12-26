@@ -23,7 +23,8 @@ const greetingFor = (hour: number) => {
   return "Boa noite";
 };
 
-const BarberDashboardPage = async ({ params }: { params: { shopId: string } }) => {
+const BarberDashboardPage = async (props: { params: Promise<{ shopId: string }> }) => {
+  const params = await props.params;
   const data = await getBarberDashboard(params.shopId);
 
   const greeting = greetingFor(new Date().getHours());

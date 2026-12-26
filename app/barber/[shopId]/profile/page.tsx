@@ -3,7 +3,8 @@ import { requireBarberContext } from "@/app/barber/_utils/requireBarber";
 import PageHeading from "@/app/admin/[shopId]/_components/PageHeading";
 import ProfileForm from "./_components/ProfileForm";
 
-const BarberProfilePage = async ({ params }: { params: { shopId: string } }) => {
+const BarberProfilePage = async (props: { params: Promise<{ shopId: string }> }) => {
+  const params = await props.params;
   const { barber } = await requireBarberContext(params.shopId);
 
   const fresh = await db.barber.findUniqueOrThrow({

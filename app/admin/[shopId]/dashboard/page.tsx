@@ -62,7 +62,8 @@ const SectionHeading = ({
   </div>
 );
 
-const DashboardPage = async ({ params }: { params: { shopId: string } }) => {
+const DashboardPage = async (props: { params: Promise<{ shopId: string }> }) => {
+  const params = await props.params;
   const [metrics, session] = await Promise.all([
     getDashboardMetrics(params.shopId),
     getServerSession(authOptions),

@@ -11,10 +11,11 @@ import { formatPrice } from "@/app/_utils/formatPrices";
 import NotesPanel from "./_components/NotesPanel";
 
 interface IProps {
-  params: { shopId: string; clientId: string };
+  params: Promise<{ shopId: string; clientId: string }>;
 }
 
-const BarberClientDetailPage = async ({ params }: IProps) => {
+const BarberClientDetailPage = async (props: IProps) => {
+  const params = await props.params;
   const data = await getBarberClientDetail(params.shopId, params.clientId);
   if (!data) notFound();
 
