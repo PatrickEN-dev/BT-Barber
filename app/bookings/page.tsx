@@ -23,7 +23,12 @@ const BookingsPage = async () => {
     ]);
 
     if (!confirmedBookings.length && !finishedBookings.length) {
-      return <NoBookingsMessage reset={() => {}} />;
+      return (
+        <main>
+          <Header />
+          <NoBookingsMessage />
+        </main>
+      );
     }
 
     return (
