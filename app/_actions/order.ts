@@ -7,6 +7,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/_lib/auth";
 import { audit } from "@/app/_lib/audit";
 import { logError } from "@/app/_lib/log";
+import { closeOpenPayment, OPEN_STATUSES } from "@/app/_lib/payments/lifecycle";
 import { db } from "@/app/_lib/prisma";
 import { rateLimit } from "@/app/_lib/rateLimit";
 import {
@@ -69,11 +70,19 @@ export const createOrder = async (
       };
     });
 
-    for (const line of items) {
-      await tx.product.update({
-        where: { id: line.productId },
+    // The stock check above only gives a friendly error early. This one decides:
+    // the UPDATE matches only while there is enough stock, so two customers
+    // can't both take the last unit. Sorted so that two orders with the same
+    // products lock them in the same order.
+    const linesByProduct = [...items].sort((a, b) => a.productId.localeCompare(b.productId));
+    for (const line of linesByProduct) {
+      const { count } = await tx.product.updateMany({
+        where: { id: line.productId, stock: { gte: line.quantity } },
         data: { stock: { decrement: line.quantity } },
       });
+      if (count === 0) {
+        throw new OutOfStockError(products.find((p) => p.id === line.productId)!.name);
+      }
     }
 
     return tx.order.create({
@@ -179,22 +188,27 @@ export const cancelOrder = async (
   }
   if (order.status === "CANCELLED") return { refundedCents: 0 }; // idempotent
 
+  // A Pix or card form that is still open must stop being payable first. If the
+  // customer has just paid it, the refund below applies.
+  let payment = order.payment;
+  if (payment && OPEN_STATUSES.includes(payment.status)) {
+    if ((await closeOpenPayment(payment)) === "paid") {
+      payment = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    }
+  }
+
   // If the order was paid, refund the subtotal (shop's portion). Platform fee
-  // is always retained. Webhook will flip Payment.status to REFUNDED.
+  // is always retained. Webhook will flip Payment.status to PARTIAL_REFUND.
   let refundedCents = 0;
-  if (
-    order.payment &&
-    order.payment.status === "PAID" &&
-    order.payment.externalId
-  ) {
-    const subtotalCents = toStripeAmount(order.payment.subtotalAmount.toString());
-    const alreadyRefundedCents = toStripeAmount(order.payment.refundedAmount.toString());
+  if (payment && payment.status === "PAID" && payment.externalId) {
+    const subtotalCents = toStripeAmount(payment.subtotalAmount.toString());
+    const alreadyRefundedCents = toStripeAmount(payment.refundedAmount.toString());
     refundedCents = Math.max(0, subtotalCents - alreadyRefundedCents);
     if (refundedCents > 0) {
       try {
         await stripe.refunds.create(
           {
-            payment_intent: order.payment.externalId,
+            payment_intent: payment.externalId,
             amount: refundedCents,
             reason: "requested_by_customer",
             metadata: {
@@ -205,7 +219,7 @@ export const cancelOrder = async (
           { idempotencyKey: `order-cancel-${orderId}` }
         );
       } catch (err) {
-        logError("order-cancel", err, { orderId, paymentId: order.payment.id });
+        logError("order-cancel", err, { orderId, paymentId: payment.id });
         throw new Error(
           "Não foi possível processar o estorno. Tente novamente em instantes."
         );
@@ -247,7 +261,7 @@ export const cancelOrder = async (
     metadata: {
       cancelledBy: isOwner ? "owner" : "customer",
       refundedCents,
-      hadPaidPayment: order.payment?.status === "PAID",
+      hadPaidPayment: payment?.status === "PAID",
     },
   });
 

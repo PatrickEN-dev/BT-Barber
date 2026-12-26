@@ -25,3 +25,10 @@ export class UnauthorizedError extends Error {
     this.name = "UnauthorizedError";
   }
 }
+
+export class BookingAlreadyStartedError extends Error {
+  constructor() {
+    super("Só é possível cancelar antes do horário da reserva.");
+    this.name = "BookingAlreadyStartedError";
+  }
+}

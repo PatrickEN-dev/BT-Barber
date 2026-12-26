@@ -1,8 +1,9 @@
 "use server";
 
 import { Prisma } from "@prisma/client";
-import { revalidatePath } from "next/cache";
 
+import { BookingAlreadyStartedError } from "@/app/_actions/_errors";
+import { cancelBookingAndSettle } from "@/app/_lib/payments/cancelBooking";
 import { db } from "@/app/_lib/prisma";
 import { serializeBookingWithRelations } from "@/app/_lib/serializers";
 import { requireShopAccess } from "../_utils/requireOwner";
@@ -98,14 +99,16 @@ export const listShopBookings = async ({
   };
 };
 
+/** Owner cancels a booking. A paid one is refunded in full (minus the platform fee). */
 export const cancelShopBooking = async (shopId: string, bookingId: string) => {
-  await requireShopAccess(shopId);
+  const { user } = await requireShopAccess(shopId);
 
-  await db.booking.delete({
+  const booking = await db.booking.findFirst({
     where: { id: bookingId, barbershopId: shopId },
+    include: { payment: true },
   });
+  if (!booking) throw new Error("Reserva não encontrada.");
+  if (booking.date <= new Date()) throw new BookingAlreadyStartedError();
 
-  revalidatePath(`/admin/${shopId}/bookings`);
-  revalidatePath(`/admin/${shopId}/dashboard`);
-  revalidatePath("/bookings");
+  return cancelBookingAndSettle({ booking, cancelledBy: "shop", actorId: user.id });
 };

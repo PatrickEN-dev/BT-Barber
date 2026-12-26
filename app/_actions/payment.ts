@@ -1,12 +1,16 @@
 "use server";
 
-import { PaymentMethod, PaymentStatus } from "@prisma/client";
+import { PaymentMethod } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { getServerSession } from "next-auth";
 
 import { authOptions } from "@/app/_lib/auth";
 import { audit } from "@/app/_lib/audit";
 import { logError } from "@/app/_lib/log";
+import { cancelBookingAndSettle, type CancelBookingResult } from "@/app/_lib/payments/cancelBooking";
+import { openCheckout } from "@/app/_lib/payments/checkout";
+import { markPaymentExpired, markPaymentPaid } from "@/app/_lib/payments/lifecycle";
+import { computeFee, type FeeBreakdown } from "@/app/_lib/payments/pricing";
 import { db } from "@/app/_lib/prisma";
 import { rateLimit } from "@/app/_lib/rateLimit";
 import { serializePayment, type SerializedPayment } from "@/app/_lib/serializers";
@@ -29,38 +33,6 @@ interface CheckoutResult {
   /** Stripe client_secret — used by Card flow with Stripe Elements/PaymentElement. */
   clientSecret?: string;
 }
-
-/**
- * Centralized fee math. The barbershop's `platformFeePercent` (default 5%)
- * is added on top of the subtotal — customer pays subtotal + fee, barbershop
- * earns subtotal, platform retains fee.
- *
- * Always operates in cents to avoid floating-point drift, then converts back
- * to Decimal-friendly BRL strings.
- */
-interface FeeBreakdown {
-  subtotalBRL: string;
-  feeBRL: string;
-  totalBRL: string;
-  subtotalCents: number;
-  feeCents: number;
-  totalCents: number;
-}
-
-const computeFee = (subtotalBRL: number | string, feePercent: number | string): FeeBreakdown => {
-  const subtotalCents = toStripeAmount(subtotalBRL);
-  const percent = Number(feePercent);
-  const feeCents = Math.round((subtotalCents * percent) / 100);
-  const totalCents = subtotalCents + feeCents;
-  return {
-    subtotalCents,
-    feeCents,
-    totalCents,
-    subtotalBRL: (subtotalCents / 100).toFixed(2),
-    feeBRL: (feeCents / 100).toFixed(2),
-    totalBRL: (totalCents / 100).toFixed(2),
-  };
-};
 
 /**
  * Quote the breakdown without creating any DB row or Stripe intent. Useful
@@ -96,12 +68,8 @@ export const quoteCheckoutFee = async (input: {
 };
 
 /**
- * Initiates a checkout for an existing Order. Creates a Stripe PaymentIntent
- * and persists a Payment row tracking the lifecycle. Returns the Payment plus
- * (for card payments) the client_secret needed to confirm on the frontend.
- *
- * For PIX: the QR code data lands in the webhook flow; we fetch the latest
- * intent state in the action so the caller can render the QR immediately.
+ * Opens a checkout for an existing Order. See `openCheckout` for the rules on
+ * reusing, replacing and closing PaymentIntents.
  */
 export const createOrderCheckout = async (
   input: CreateOrderCheckoutInput
@@ -116,100 +84,28 @@ export const createOrderCheckout = async (
     where: { id: input.orderId },
     include: {
       payment: true,
-      items: { include: { product: true } },
+      _count: { select: { items: true } },
       barbershop: { select: { platformFeePercent: true } },
     },
   });
   if (!order) throw new Error("Pedido não encontrado.");
   if (order.userId !== userId) throw new UnauthorizedError();
-
-  // Re-use existing PENDING payment if there is one (avoids creating multiple
-  // PaymentIntents if the user closes and reopens the checkout).
-  if (order.payment && order.payment.status === "PENDING" && order.payment.method === input.method) {
-    const intent = order.payment.externalId
-      ? await stripe.paymentIntents.retrieve(order.payment.externalId)
-      : null;
-    return {
-      payment: serializePayment(order.payment),
-      clientSecret: intent?.client_secret ?? undefined,
-    };
-  }
-
-  // Block paying for orders that are already past PENDING/CONFIRMED.
   if (order.status === "CANCELLED" || order.status === "COMPLETED") {
     throw new Error("Esse pedido não pode mais ser pago.");
   }
 
   const fee = computeFee(order.total.toString(), order.barbershop.platformFeePercent.toString());
-  const description = `Pedido ${order.id.slice(0, 8)} — ${order.items.length} ${
-    order.items.length === 1 ? "item" : "itens"
-  }`;
+  const itemCount = order._count.items;
 
-  const intent = await stripe.paymentIntents.create({
-    amount: fee.totalCents,
-    currency: "brl",
-    description,
-    payment_method_types: input.method === "PIX" ? ["pix"] : ["card"],
-    // Stripe sends an automatic email receipt to this address on success
-    // (works for cards in BR; for PIX, customers also get the QR receipt
-    // through us, but having Stripe's receipt as backup is harmless).
-    ...(session.user.email ? { receipt_email: session.user.email } : {}),
-    metadata: {
-      orderId: order.id,
-      barbershopId: order.barbershopId,
-      userId,
-      kind: "order",
-    },
-    ...(input.method === "PIX"
-      ? {
-          payment_method_data: { type: "pix" },
-          confirm: true,
-          payment_method_options: {
-            pix: { expires_after_seconds: 30 * 60 }, // 30 min QR validity
-          },
-        }
-      : {}),
-  });
-
-  // Pull QR fields from the next_action payload (PIX only).
-  const nextAction = intent.next_action;
-  const pixDisplay =
-    nextAction?.type === "pix_display_qr_code" ? nextAction.pix_display_qr_code : null;
-
-  const payment = await db.payment.upsert({
-    where: { orderId: order.id },
-    create: {
-      externalId: intent.id,
-      amount: fee.totalBRL,
-      subtotalAmount: fee.subtotalBRL,
-      platformFeeAmount: fee.feeBRL,
-      currency: "BRL",
-      method: input.method,
-      status: "PENDING",
-      orderId: order.id,
-      userId,
-      barbershopId: order.barbershopId,
-      qrCodeImage: pixDisplay?.image_url_png ?? null,
-      qrCodeText: pixDisplay?.data ?? null,
-      expiresAt:
-        pixDisplay?.expires_at != null ? new Date(pixDisplay.expires_at * 1000) : null,
-      metadata: { intentClientSecret: intent.client_secret ?? null },
-    },
-    update: {
-      externalId: intent.id,
-      amount: fee.totalBRL,
-      subtotalAmount: fee.subtotalBRL,
-      platformFeeAmount: fee.feeBRL,
-      method: input.method,
-      status: "PENDING",
-      qrCodeImage: pixDisplay?.image_url_png ?? null,
-      qrCodeText: pixDisplay?.data ?? null,
-      expiresAt:
-        pixDisplay?.expires_at != null ? new Date(pixDisplay.expires_at * 1000) : null,
-      paidAt: null,
-      failedAt: null,
-      failureReason: null,
-    },
+  const { payment, clientSecret } = await openCheckout({
+    target: { kind: "order", id: order.id },
+    existing: order.payment,
+    method: input.method,
+    fee,
+    description: `Pedido ${order.id.slice(0, 8)} — ${itemCount} ${itemCount === 1 ? "item" : "itens"}`,
+    userId,
+    barbershopId: order.barbershopId,
+    receiptEmail: session.user.email,
   });
 
   await audit({
@@ -230,10 +126,7 @@ export const createOrderCheckout = async (
   revalidatePath("/orders");
   revalidatePath(`/admin/${order.barbershopId}/orders`);
 
-  return {
-    payment: serializePayment(payment),
-    clientSecret: intent.client_secret ?? undefined,
-  };
+  return { payment: serializePayment(payment), clientSecret };
 };
 
 /**
@@ -249,30 +142,17 @@ export const getPaymentStatus = async (paymentId: string): Promise<SerializedPay
   if (!payment) throw new Error("Pagamento não encontrado.");
   if (payment.userId !== session.user.id) throw new UnauthorizedError();
 
-  // Hot path: if still PENDING after 30s, ask Stripe directly so we don't
-  // wait on the webhook. Stripe is the source of truth.
+  // Still PENDING here: ask Stripe, which is the source of truth, and apply the
+  // same transition the webhook would.
   if (payment.status === "PENDING" && payment.externalId) {
     try {
       const intent = await stripe.paymentIntents.retrieve(payment.externalId);
-      const nextStatus = mapIntentStatus(intent.status);
-      if (nextStatus !== "PENDING") {
-        const updated = await db.payment.update({
-          where: { id: payment.id },
-          data: {
-            status: nextStatus,
-            ...(nextStatus === "PAID" ? { paidAt: new Date() } : {}),
-            ...(nextStatus === "FAILED" ? { failedAt: new Date() } : {}),
-          },
-        });
-        // Side effect when paid via polling (mirrors webhook handler).
-        if (nextStatus === "PAID" && payment.orderId) {
-          await db.order.update({
-            where: { id: payment.orderId },
-            data: { status: "CONFIRMED" },
-          });
-        }
-        return serializePayment(updated);
+      if (intent.status === "succeeded") {
+        await markPaymentPaid(payment.id, intent.latest_charge?.toString());
+      } else if (intent.status === "canceled") {
+        await markPaymentExpired(payment.id, "intent_canceled");
       }
+      return serializePayment(await db.payment.findUniqueOrThrow({ where: { id: payment.id } }));
     } catch (err) {
       logError("payment", err, { phase: "polling-stripe", paymentId: payment.id });
     }
@@ -281,25 +161,9 @@ export const getPaymentStatus = async (paymentId: string): Promise<SerializedPay
   return serializePayment(payment);
 };
 
-const mapIntentStatus = (status: string): PaymentStatus => {
-  switch (status) {
-    case "succeeded":
-      return "PAID";
-    case "canceled":
-      return "EXPIRED";
-    case "requires_payment_method":
-    case "requires_confirmation":
-    case "requires_action":
-    case "processing":
-      return "PENDING";
-    default:
-      return "PENDING";
-  }
-};
-
 /**
- * Booking checkout — same shape as createOrderCheckout but the Payment row
- * is linked to a Booking and total comes from BookingService prices.
+ * Booking checkout — same rules as createOrderCheckout, but the Payment row is
+ * linked to a Booking and the total comes from its services.
  */
 export const createBookingCheckout = async (
   input: CreateBookingCheckoutInput
@@ -321,89 +185,21 @@ export const createBookingCheckout = async (
   if (!booking) throw new Error("Reserva não encontrada.");
   if (booking.userId !== userId) throw new UnauthorizedError();
 
-  if (booking.payment && booking.payment.status === "PAID") {
-    throw new Error("Esta reserva já foi paga.");
-  }
-
-  // Reuse pending payment if same method (avoids stale intents).
-  if (
-    booking.payment &&
-    booking.payment.status === "PENDING" &&
-    booking.payment.method === input.method &&
-    booking.payment.externalId
-  ) {
-    const intent = await stripe.paymentIntents.retrieve(booking.payment.externalId);
-    return {
-      payment: serializePayment(booking.payment),
-      clientSecret: intent.client_secret ?? undefined,
-    };
-  }
-
   const subtotal = booking.services.reduce((sum, bs) => sum + Number(bs.service.price), 0);
   const fee = computeFee(subtotal, booking.barbershop.platformFeePercent.toString());
+  const serviceCount = booking.services.length;
 
-  const intent = await stripe.paymentIntents.create({
-    amount: fee.totalCents,
-    currency: "brl",
-    description: `Reserva ${booking.id.slice(0, 8)} — ${booking.services.length} serviço${
-      booking.services.length === 1 ? "" : "s"
+  const { payment, clientSecret } = await openCheckout({
+    target: { kind: "booking", id: booking.id },
+    existing: booking.payment,
+    method: input.method,
+    fee,
+    description: `Reserva ${booking.id.slice(0, 8)} — ${serviceCount} serviço${
+      serviceCount === 1 ? "" : "s"
     }`,
-    payment_method_types: input.method === "PIX" ? ["pix"] : ["card"],
-    ...(session.user.email ? { receipt_email: session.user.email } : {}),
-    metadata: {
-      bookingId: booking.id,
-      barbershopId: booking.barbershopId,
-      userId,
-      kind: "booking",
-    },
-    ...(input.method === "PIX"
-      ? {
-          payment_method_data: { type: "pix" },
-          confirm: true,
-          payment_method_options: {
-            pix: { expires_after_seconds: 30 * 60 },
-          },
-        }
-      : {}),
-  });
-
-  const nextAction = intent.next_action;
-  const pixDisplay =
-    nextAction?.type === "pix_display_qr_code" ? nextAction.pix_display_qr_code : null;
-
-  const payment = await db.payment.upsert({
-    where: { bookingId: booking.id },
-    create: {
-      externalId: intent.id,
-      amount: fee.totalBRL,
-      subtotalAmount: fee.subtotalBRL,
-      platformFeeAmount: fee.feeBRL,
-      currency: "BRL",
-      method: input.method,
-      status: "PENDING",
-      bookingId: booking.id,
-      userId,
-      barbershopId: booking.barbershopId,
-      qrCodeImage: pixDisplay?.image_url_png ?? null,
-      qrCodeText: pixDisplay?.data ?? null,
-      expiresAt:
-        pixDisplay?.expires_at != null ? new Date(pixDisplay.expires_at * 1000) : null,
-    },
-    update: {
-      externalId: intent.id,
-      amount: fee.totalBRL,
-      subtotalAmount: fee.subtotalBRL,
-      platformFeeAmount: fee.feeBRL,
-      method: input.method,
-      status: "PENDING",
-      qrCodeImage: pixDisplay?.image_url_png ?? null,
-      qrCodeText: pixDisplay?.data ?? null,
-      expiresAt:
-        pixDisplay?.expires_at != null ? new Date(pixDisplay.expires_at * 1000) : null,
-      paidAt: null,
-      failedAt: null,
-      failureReason: null,
-    },
+    userId,
+    barbershopId: booking.barbershopId,
+    receiptEmail: session.user.email,
   });
 
   await audit({
@@ -424,75 +220,14 @@ export const createBookingCheckout = async (
   revalidatePath("/bookings");
   revalidatePath(`/admin/${booking.barbershopId}/bookings`);
 
-  return {
-    payment: serializePayment(payment),
-    clientSecret: intent.client_secret ?? undefined,
-  };
+  return { payment: serializePayment(payment), clientSecret };
 };
 
 /**
- * Cancellation policy for paid bookings.
- *
- * Tiers (configurable per shop later — hard-coded global for v1):
- * - 24h+ before booking date → 100% refund of subtotal
- * - 2-24h before → 50% refund of subtotal (other 50% kept by barbershop as fee)
- * - <2h before / no-show → 0% refund of subtotal (full subtotal kept as fee)
- *
- * Platform fee is ALWAYS retained, regardless of tier. The customer paid for
- * the platform's service of processing the transaction, so the fee stays.
+ * Customer-facing booking cancellation. The refund depends on how close the
+ * booking is, see `refundPolicy.ts`. Returns the tier so the UI can explain it.
  */
-const HOURS_BEFORE_FULL_REFUND = 24;
-const HOURS_BEFORE_HALF_REFUND = 2;
-
-interface RefundComputation {
-  /** Amount we ask Stripe to refund — calculated against subtotal, not total. */
-  refundCents: number;
-  /** Subtotal portion the barbershop keeps as cancellation fee. */
-  shopFeeCents: number;
-  /** Platform fee — always retained, never refunded. */
-  platformFeeCents: number;
-  tier: "FULL" | "HALF" | "NONE";
-}
-
-const computeRefund = (
-  subtotalAmount: string,
-  platformFeeAmount: string,
-  bookingDate: Date
-): RefundComputation => {
-  const subtotalCents = toStripeAmount(subtotalAmount);
-  const platformFeeCents = toStripeAmount(platformFeeAmount);
-  const hoursUntil = (bookingDate.getTime() - Date.now()) / (1000 * 60 * 60);
-
-  if (hoursUntil >= HOURS_BEFORE_FULL_REFUND) {
-    return { refundCents: subtotalCents, shopFeeCents: 0, platformFeeCents, tier: "FULL" };
-  }
-  if (hoursUntil >= HOURS_BEFORE_HALF_REFUND) {
-    const half = Math.floor(subtotalCents / 2);
-    return {
-      refundCents: half,
-      shopFeeCents: subtotalCents - half,
-      platformFeeCents,
-      tier: "HALF",
-    };
-  }
-  return {
-    refundCents: 0,
-    shopFeeCents: subtotalCents,
-    platformFeeCents,
-    tier: "NONE",
-  };
-};
-
-/**
- * Customer-facing booking cancellation. Computes refund tier based on how
- * close we are to the booking, refunds via Stripe, and deletes the booking
- * to free the slot.
- *
- * Returns the refund tier so the UI can show "you got 50% back" etc.
- */
-export const cancelBookingWithRefund = async (
-  bookingId: string
-): Promise<{ tier: "FULL" | "HALF" | "NONE"; refundedCents: number }> => {
+export const cancelBookingWithRefund = async (bookingId: string): Promise<CancelBookingResult> => {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) throw new UnauthorizedError();
 
@@ -508,71 +243,11 @@ export const cancelBookingWithRefund = async (
   if (!booking) throw new Error("Reserva não encontrada.");
   if (booking.userId !== session.user.id) throw new UnauthorizedError();
 
-  // No payment yet — straight delete (legacy behavior for unpaid bookings).
-  if (!booking.payment || booking.payment.status !== "PAID") {
-    await db.booking.delete({ where: { id: bookingId } });
-    revalidatePath("/");
-    revalidatePath("/bookings");
-    await audit({
-      userId: session.user.id,
-      action: "BOOKING_CANCEL",
-      barbershopId: booking.barbershopId,
-      targetType: "Booking",
-      targetId: bookingId,
-    });
-    return { tier: "FULL", refundedCents: 0 };
-  }
-
-  const refund = computeRefund(
-    booking.payment.subtotalAmount.toString(),
-    booking.payment.platformFeeAmount.toString(),
-    booking.date
-  );
-
-  // Issue partial/full refund via Stripe (skipped if tier=NONE).
-  // Idempotency key keyed on the booking — re-clicking cancel doesn't issue
-  // a duplicate refund (Stripe returns the original refund object).
-  if (refund.refundCents > 0 && booking.payment.externalId) {
-    await stripe.refunds.create(
-      {
-        payment_intent: booking.payment.externalId,
-        amount: refund.refundCents,
-        reason: "requested_by_customer",
-        metadata: {
-          bookingId,
-          tier: refund.tier,
-          shopFeeCents: String(refund.shopFeeCents),
-          platformFeeCents: String(refund.platformFeeCents),
-        },
-      },
-      { idempotencyKey: `booking-cancel-${bookingId}` }
-    );
-    // Webhook will mark Payment as REFUNDED/PARTIAL_REFUND. We don't update
-    // the row here to avoid race conditions with the webhook.
-  }
-
-  // Free the slot regardless of refund tier — booking is dead.
-  await db.booking.delete({ where: { id: bookingId } });
-
-  revalidatePath("/");
-  revalidatePath("/bookings");
-  revalidatePath(`/admin/${booking.barbershopId}/bookings`);
-
-  await audit({
-    userId: session.user.id,
-    action: "BOOKING_CANCEL",
-    barbershopId: booking.barbershopId,
-    targetType: "Booking",
-    targetId: bookingId,
-    metadata: {
-      tier: refund.tier,
-      refundedCents: refund.refundCents,
-      shopFeeCents: refund.shopFeeCents,
-      platformFeeCents: refund.platformFeeCents,
-    },
+  return cancelBookingAndSettle({
+    booking,
+    cancelledBy: "customer",
+    actorId: session.user.id,
   });
-
-  return { tier: refund.tier, refundedCents: refund.refundCents };
 };
 
 /**

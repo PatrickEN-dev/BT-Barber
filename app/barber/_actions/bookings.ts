@@ -1,6 +1,7 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { BookingAlreadyStartedError } from "@/app/_actions/_errors";
+import { cancelBookingAndSettle } from "@/app/_lib/payments/cancelBooking";
 import { db } from "@/app/_lib/prisma";
 import { requireBarberContext } from "../_utils/requireBarber";
 import { serializeBookingWithRelations } from "@/app/_lib/serializers";
@@ -84,14 +85,16 @@ export const listBarberBookings = async ({
   };
 };
 
+/** Barber cancels one of their bookings. Same refund as when the owner cancels. */
 export const cancelBarberBooking = async (shopId: string, bookingId: string) => {
-  const { barber } = await requireBarberContext(shopId);
+  const { user, barber } = await requireBarberContext(shopId);
 
-  await db.booking.delete({
+  const booking = await db.booking.findFirst({
     where: { id: bookingId, barberId: barber.id },
+    include: { payment: true },
   });
+  if (!booking) throw new Error("Reserva não encontrada.");
+  if (booking.date <= new Date()) throw new BookingAlreadyStartedError();
 
-  revalidatePath(`/barber/${shopId}/bookings`);
-  revalidatePath(`/barber/${shopId}/dashboard`);
-  revalidatePath("/bookings");
+  return cancelBookingAndSettle({ booking, cancelledBy: "shop", actorId: user.id });
 };
