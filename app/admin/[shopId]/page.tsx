@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 
-const ShopRootPage = ({ params }: { params: { shopId: string } }) => {
+const ShopRootPage = async (props: { params: Promise<{ shopId: string }> }) => {
+  const params = await props.params;
   redirect(`/admin/${params.shopId}/dashboard`);
 };
 

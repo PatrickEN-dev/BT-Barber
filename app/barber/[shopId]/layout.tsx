@@ -5,11 +5,11 @@ import BarberBottomNav from "./_components/BarberBottomNav";
 
 interface IProps {
   children: ReactNode;
-  params: { shopId: string };
+  params: Promise<{ shopId: string }>;
 }
 
 const BarberShopLayout = async ({ children, params }: IProps) => {
-  const { barber } = await requireBarberContext(params.shopId);
+  const { barber } = await requireBarberContext((await params).shopId);
 
   return (
     <>

@@ -2,7 +2,7 @@
 
 import { ScrollIcon } from "lucide-react";
 import Link from "next/link";
-import { useSession } from "next-auth/react";
+import { signOut, useSession } from "next-auth/react";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
@@ -142,7 +142,15 @@ const TermsGate = () => {
             {pending ? "Registrando..." : "Concordar e continuar"}
           </Button>
           <p className="text-center text-[11px] text-muted-foreground">
-            Não concorda? <a href="/api/auth/signout" className="underline hover:text-foreground">Sair da conta</a>.
+            Não concorda?{" "}
+            <button
+              type="button"
+              onClick={() => signOut({ callbackUrl: "/" })}
+              className="underline hover:text-foreground"
+            >
+              Sair da conta
+            </button>
+            .
           </p>
         </div>
       </DialogContent>

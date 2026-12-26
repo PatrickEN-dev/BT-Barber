@@ -7,7 +7,8 @@ import EmptyState from "../_components/EmptyState";
 import PageHeading from "../_components/PageHeading";
 import BarbersList from "./_components/BarbersList";
 
-const ShopBarbersPage = async ({ params }: { params: { shopId: string } }) => {
+const ShopBarbersPage = async (props: { params: Promise<{ shopId: string }> }) => {
+  const params = await props.params;
   const barbers = await listShopBarbers(params.shopId);
 
   return (

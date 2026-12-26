@@ -10,11 +10,13 @@ import ClientsList from "./_components/ClientsList";
 import ClientsSearch from "./_components/ClientsSearch";
 
 interface IProps {
-  params: { shopId: string };
-  searchParams?: { page?: string; search?: string };
+  params: Promise<{ shopId: string }>;
+  searchParams?: Promise<{ page?: string; search?: string }>;
 }
 
-const ShopClientsPage = async ({ params, searchParams }: IProps) => {
+const ShopClientsPage = async (props: IProps) => {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const search = searchParams?.search?.trim() || undefined;
   const page = Number(searchParams?.page ?? 1) || 1;
 

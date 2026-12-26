@@ -23,7 +23,7 @@ Multi-tenant SaaS for barbershops: customers book online, barbers manage their s
 
 ## Stack
 
-Next.js 14 (App Router, Server Actions) · TypeScript (strict) · PostgreSQL · Prisma 6 · NextAuth (Google) · Stripe · Tailwind CSS · shadcn/ui · Zustand · Zod · Vitest · Playwright
+Next.js 15 (App Router, Server Actions) · TypeScript (strict) · PostgreSQL · Prisma 6 · NextAuth (Google) · Stripe · Tailwind CSS · shadcn/ui · Zustand · Zod · Vitest · Playwright
 
 ## Run it locally
 

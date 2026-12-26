@@ -11,10 +11,11 @@ import { findBarberWithServices } from "./_actions/findBarber";
 import SelectBarberButton from "./_components/SelectBarberButton";
 
 interface IBarberProfilePageProps {
-  params: { id: string; barberId: string };
+  params: Promise<{ id: string; barberId: string }>;
 }
 
-const BarberProfilePage = async ({ params }: IBarberProfilePageProps) => {
+const BarberProfilePage = async (props: IBarberProfilePageProps) => {
+  const params = await props.params;
   const barber = await findBarberWithServices(params.barberId, params.id);
 
   if (!barber) notFound();

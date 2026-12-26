@@ -9,10 +9,11 @@ import PageHeading from "../_components/PageHeading";
 import AdminProductsList from "./_components/AdminProductsList";
 
 interface IProps {
-  params: { shopId: string };
+  params: Promise<{ shopId: string }>;
 }
 
-const AdminProductsPage = async ({ params }: IProps) => {
+const AdminProductsPage = async (props: IProps) => {
+  const params = await props.params;
   const { shop } = await requireShopAccess(params.shopId);
   const products = await findShopProducts(params.shopId, { includeInactive: true });
 

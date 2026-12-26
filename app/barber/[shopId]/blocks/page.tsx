@@ -5,7 +5,8 @@ import EmptyState from "@/app/admin/[shopId]/_components/EmptyState";
 import BlocksList from "./_components/BlocksList";
 import BlockFormSheet from "./_components/BlockFormSheet";
 
-const BarberBlocksPage = async ({ params }: { params: { shopId: string } }) => {
+const BarberBlocksPage = async (props: { params: Promise<{ shopId: string }> }) => {
+  const params = await props.params;
   const blocks = await listBarberBlocks(params.shopId);
 
   return (

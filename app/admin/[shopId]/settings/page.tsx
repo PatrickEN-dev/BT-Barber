@@ -4,7 +4,8 @@ import { requireShopAccess } from "@/app/admin/_utils/requireOwner";
 import PageHeading from "../_components/PageHeading";
 import SettingsForm from "./_components/SettingsForm";
 
-const ShopSettingsPage = async ({ params }: { params: { shopId: string } }) => {
+const ShopSettingsPage = async (props: { params: Promise<{ shopId: string }> }) => {
+  const params = await props.params;
   await requireShopAccess(params.shopId);
 
   const shop = await db.barbershop.findUniqueOrThrow({

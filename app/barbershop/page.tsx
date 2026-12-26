@@ -7,12 +7,13 @@ import BarberShopCard from "../(home)/_components/BarberShopCard";
 import { findAllBarbershops } from "../_actions/barberShop";
 
 interface IBarbershopsPageProps {
-  searchParams: {
+  searchParams: Promise<{
     search?: string;
-  };
+  }>;
 }
 
-const BarbershopsPage = async ({ searchParams }: IBarbershopsPageProps) => {
+const BarbershopsPage = async (props: IBarbershopsPageProps) => {
+  const searchParams = await props.searchParams;
   if (!searchParams.search) return redirect("/");
 
   const barbershops = await findAllBarbershops(searchParams.search);

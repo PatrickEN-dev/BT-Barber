@@ -5,11 +5,11 @@ import AdminBottomNav from "./_components/AdminBottomNav";
 
 interface IProps {
   children: ReactNode;
-  params: { shopId: string };
+  params: Promise<{ shopId: string }>;
 }
 
 const ShopAdminLayout = async ({ children, params }: IProps) => {
-  const { shop } = await requireShopAccess(params.shopId);
+  const { shop } = await requireShopAccess((await params).shopId);
 
   return (
     <>

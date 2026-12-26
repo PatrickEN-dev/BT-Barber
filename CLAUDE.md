@@ -42,7 +42,7 @@ pnpm prisma studio                    # GUI for the DB
 
 ## Architecture
 
-**Stack:** Next.js 14 App Router (RSC) + TypeScript (strict) + Tailwind + shadcn/ui (Radix) + Prisma 6 + PostgreSQL + NextAuth (Google) + Zustand (with `persist` middleware) + react-hook-form/Zod + sonner + next-themes + Sora font.
+**Stack:** Next.js 15 App Router (RSC) + TypeScript (strict) + Tailwind + shadcn/ui (Radix) + Prisma 6 + PostgreSQL + NextAuth (Google) + Zustand (with `persist` middleware) + react-hook-form/Zod + sonner + next-themes + Sora font.
 
 **Path alias:** `@/*` → repo root, so imports look like `@/app/_lib/auth`, `@/app/_components/ui/button`. shadcn `components.json` aliases components to `@/app/_components` and utils to `@/app/_lib/utils`.
 
@@ -61,6 +61,8 @@ Everything lives under `app/`. The codebase uses two folder conventions to keep 
   - Routes also nest their own `_components`, `_actions`, `_hooks`, `_helpers` (e.g. `app/barbershop/[id]/_components/_BookingMenu/_hooks/`). Prefer co-locating new code at the deepest scope where it's used, and only promote it upward when reused.
 
 Each route segment provides `loading.tsx` and `error.tsx`.
+
+`params` and `searchParams` are Promises since Next 15: `await` them in pages and layouts.
 
 ### Data layer
 
@@ -119,7 +121,7 @@ This is a SaaS handling user PII, bookings and orders. The threat model + invari
 - `EXECUTE` on `public.rls_auto_enable()` is granted only to `postgres` and `service_role`, not to `anon`/`authenticated`.
 - All authorization decisions therefore live **in application code** (server actions). Adding RLS policies in the future is fine, but do not rely on RLS as the sole gate — Prisma still uses the bypass role.
 
-**5. Security headers** (`next.config.mjs`): `Content-Security-Policy` (allow-list for Supabase/Google/Wikimedia/Unsplash/etc, `frame-ancestors 'none'`, `object-src 'none'`, with `'unsafe-inline'` for scripts/styles because Next 14 inline boot + Tailwind), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security` for two years, `Permissions-Policy` denying camera/microphone/geolocation/interest-cohort, `X-XSS-Protection`, `poweredByHeader: false`. CSP allows `'unsafe-eval'` in dev only (Next HMR). Tightening CSP further means switching to nonces via `middleware.ts` and removing `'unsafe-inline'` — that's a future hardening pass.
+**5. Security headers** (`next.config.mjs`): `Content-Security-Policy` (allow-list for Supabase/Google/Wikimedia/Unsplash/etc, `frame-ancestors 'none'`, `object-src 'none'`, with `'unsafe-inline'` for scripts/styles because Next inline boot + Tailwind), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security` for two years, `Permissions-Policy` denying camera/microphone/geolocation/interest-cohort, `X-XSS-Protection`, `poweredByHeader: false`. CSP allows `'unsafe-eval'` in dev only (Next HMR). Tightening CSP further means switching to nonces via `middleware.ts` and removing `'unsafe-inline'` — that's a future hardening pass.
 
 **6. Audit log** (`app/_lib/audit.ts` + `AuditLog` table). Mutations write a fire-and-forget audit record with `userId`, `action`, optional `barbershopId` + `targetType` + `targetId` + `metadata`. Helper **never throws** (audit failures are logged but don't break the action). Currently instrumented on: `BOOKING_CREATE`/`CANCEL`, `ORDER_CREATE`/`STATUS_UPDATE`/`CANCEL`, `PRODUCT_CREATE`/`UPDATE`/`TOGGLE_ACTIVE`/`DELETE`, `SHOP_SETTINGS_UPDATE`, `SERVICE_CREATE`/`UPDATE`/`DELETE`. Read via Prisma Studio for now (no admin UI yet).
 
@@ -346,7 +348,7 @@ The legacy `findUniqueBarberShop` was removed long ago — `findBarbershopWithBa
 
 ### Decimal serialization across the RSC boundary
 
-`Service.price`, `Product.price`, `Order.total`, and `OrderItem.unitPrice` are all `Prisma.Decimal` — class instances, not plain objects. Passing them from a Server Component to a Client Component triggers Next 14's `Only plain objects can be passed to Client Components from Server Components. Decimal objects are not supported.` warning. **Always serialize at the data-loader boundary**, not inside components.
+`Service.price`, `Product.price`, `Order.total`, and `OrderItem.unitPrice` are all `Prisma.Decimal` — class instances, not plain objects. Passing them from a Server Component to a Client Component triggers Next 15's `Only plain objects can be passed to Client Components from Server Components. Decimal objects are not supported.` warning. **Always serialize at the data-loader boundary**, not inside components.
 
 The convention lives in `app/_lib/serializers.ts`:
 

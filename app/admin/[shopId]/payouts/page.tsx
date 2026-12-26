@@ -17,7 +17,7 @@ import { requireShopAccess } from "@/app/admin/_utils/requireOwner";
 import PageHeading from "../_components/PageHeading";
 
 interface IProps {
-  params: { shopId: string };
+  params: Promise<{ shopId: string }>;
 }
 
 const StatRow = ({
@@ -62,7 +62,8 @@ const StatRow = ({
   );
 };
 
-const PayoutsPage = async ({ params }: IProps) => {
+const PayoutsPage = async (props: IProps) => {
+  const params = await props.params;
   const { shop } = await requireShopAccess(params.shopId);
   const balance = await getShopBalance(params.shopId);
 

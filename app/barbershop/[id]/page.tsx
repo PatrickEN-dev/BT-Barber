@@ -7,12 +7,13 @@ import BarbershopTabs from "./_components/BarbershopTabs";
 import { findBarbershopWithBarbers } from "./_actions/findBarbershopWithBarbers";
 
 interface IBarberShopDetailsPageProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
+  }>;
 }
 
-const BarberShopDetailsPage = async ({ params }: IBarberShopDetailsPageProps) => {
+const BarberShopDetailsPage = async (props: IBarberShopDetailsPageProps) => {
+  const params = await props.params;
   if (!params.id) redirect("/");
 
   const [barberShop, products] = await Promise.all([

@@ -4,7 +4,8 @@ import PageHeading from "@/app/admin/[shopId]/_components/PageHeading";
 import EmptyState from "@/app/admin/[shopId]/_components/EmptyState";
 import TeamList from "./_components/TeamList";
 
-const BarberTeamPage = async ({ params }: { params: { shopId: string } }) => {
+const BarberTeamPage = async (props: { params: Promise<{ shopId: string }> }) => {
+  const params = await props.params;
   const data = await getTeamComparison(params.shopId);
 
   return (
