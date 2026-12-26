@@ -14,15 +14,16 @@ Multi-tenant SaaS for barbershops: customers book online, barbers manage their s
 
 ## Technical highlights
 
-- **No double booking, enforced by the database.** Unique constraints on `(barberId, date)` and `(userId, date)` reject a conflicting booking even when two requests arrive together.
-- **Payments with Stripe.** Card and Pix (Brazil's instant payments), idempotent webhooks, partial refunds and a cancellation policy with time limits.
+- **No double booking, enforced by the database.** Unique constraints on `(barberId, date)` and `(userId, date)` reject a conflicting booking even when two requests arrive together ([test](tests/integration/booking.test.ts)).
+- **Payments that survive bad timing.** Card and Pix (Brazil's instant payments) through Stripe. Webhooks can arrive twice, late or out of order, and a customer can pay in the same second they cancel ([tests](tests/integration/webhook.test.ts)).
 - **Booking holds.** A slot stays reserved while the customer pays, and a cron job releases the ones that expire.
 - **Security.** Role-based access per shop, rate limits, an audit log and security headers.
-- **CI.** Prisma schema validation, lint and build on every pull request, plus a dependency audit.
+- **Tested where it matters.** Payment, booking, stock and access rules run against a real PostgreSQL and a fake Stripe API on every pull request.
+- **CI.** Lint, types, tests with a coverage floor, migrations from zero and build, plus a dependency audit.
 
 ## Stack
 
-Next.js 14 (App Router, Server Actions) · TypeScript (strict) · PostgreSQL · Prisma 6 · NextAuth (Google) · Stripe · Tailwind CSS · shadcn/ui · Zustand · Zod
+Next.js 14 (App Router, Server Actions) · TypeScript (strict) · PostgreSQL · Prisma 6 · NextAuth (Google) · Stripe · Tailwind CSS · shadcn/ui · Zustand · Zod · Vitest
 
 ## Run it locally
 
@@ -44,6 +45,23 @@ To receive Stripe webhooks locally:
 stripe listen --forward-to localhost:3000/api/webhooks/stripe
 ```
 
+## Tests
+
+Requires Docker for the test database.
+
+```bash
+pnpm test:db         # starts PostgreSQL on port 5433 and applies the migrations
+pnpm test            # unit and integration tests
+pnpm test:coverage   # same, with the coverage floor used in CI
+```
+
+| Layer | What it checks | How |
+|---|---|---|
+| Unit | Fees, refund policy, time slots | Pure functions, edge cases around each limit |
+| Integration | Server actions, Stripe webhook, cleanup job | Real PostgreSQL and the real Stripe SDK, pointed at a [local fake of its API](tests/support/fake-stripe.ts) |
+
+The fake Stripe follows the rules that matter for money: a paid intent can't be cancelled and a refund can't exceed the charge. It queues events instead of sending them, so each test decides when they arrive. Most tests then check one number: how much the customer is out of pocket.
+
 ## Project structure
 
 ```
@@ -57,7 +75,9 @@ app/
   api/           auth, Stripe webhook and cron routes
   _actions/      shared server actions
   _lib/          database client, auth and helpers
+    payments/    fees, refund policy, checkout and payment status rules
 prisma/          schema, migrations and seeds
+tests/           unit and integration tests
 ```
 
 [`CLAUDE.md`](CLAUDE.md) documents the architecture and data model in detail.
