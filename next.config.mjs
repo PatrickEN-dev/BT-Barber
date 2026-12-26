@@ -46,6 +46,8 @@ const securityHeaders = [
 const nextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
+  // Runs instrumentation.ts. On by default from Next 15.
+  experimental: { instrumentationHook: true },
   images: {
     remotePatterns: [
       { hostname: "utfs.io" },

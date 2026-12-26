@@ -8,7 +8,7 @@ const BookingBody = ({ booking }: IBookingProps) => {
     <>
       <p className="text-sm capitalize">{format(date, "MMMM", { locale: ptBR })}</p>
       <p className="text-2xl">{format(date, "dd")}</p>
-      <p className="text-sm">{format(date, "hh:mm")}</p>
+      <p className="text-sm">{format(date, "HH:mm")}</p>
     </>
   );
 };
