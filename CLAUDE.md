@@ -19,6 +19,7 @@ pnpm test:db                # starts the test Postgres (Docker, port 5433) and a
 pnpm test                   # unit + integration
 pnpm test:unit              # unit only, needs no database
 pnpm test:coverage          # what CI runs
+pnpm test:e2e               # Playwright: builds the app, starts it on :3100 and tests desktop + mobile
 
 # Prisma / DB
 pnpm prisma migrate dev               # create/apply a migration locally
@@ -35,7 +36,8 @@ pnpm prisma studio                    # GUI for the DB
 - `tests/unit/` — pure rules: fees, refund policy, time slots. Runs in the `America/Sao_Paulo` time zone.
 - `tests/integration/` — server actions, the Stripe webhook and the cron against a **real Postgres**, in UTC like production. Only the session and the Next.js cache are mocked.
 - `tests/support/fake-stripe.ts` — an in-memory Stripe on a local port. The real SDK talks to it through `STRIPE_API_BASE` (ignored with a live key). Events are queued, so a test chooses when and in which order they arrive (`deliver`, `deliverAll`).
-- The integration tests wipe every table, so they refuse a database whose name doesn't end in `_test`. They never read `DATABASE_URL` from `.env`.
+- `tests/e2e/` — Playwright on the production build. `loginAs` creates a real NextAuth session in the database and sets its cookie; there is no login bypass in the app. The fake Stripe runs inside the test process on port 3101, and Stripe.js is stubbed. One worker, because the database is shared.
+- The integration and end-to-end tests wipe every table, so they refuse a database whose name doesn't end in `_test`. They never read `DATABASE_URL` from `.env`.
 - A change to payments, bookings, stock or access control needs a test. Prefer asserting on the outcome (`stripeApi.customerBalance`, rows in the database) over which functions were called.
 
 ## Architecture
@@ -202,7 +204,7 @@ Per-shop overrides are a future feature.
 - `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` (`pk_test_*` / `pk_live_*`)
 - `CRON_SECRET` — bearer token for `/api/cron/*` endpoints. Generate with `openssl rand -hex 32`. On Vercel, setting this is enough — Vercel cron auto-attaches the header.
 - `PLATFORM_ADMIN_EMAILS` — comma-separated allowlist of platform-admin emails. Required for `recordPayout` to work in prod.
-- CSP in `next.config.mjs` allows `js.stripe.com`, `api.stripe.com`, `hooks.stripe.com`, `m.stripe.network`. Don't remove without verifying card flow.
+- CSP in `next.config.mjs` allows `js.stripe.com`, `api.stripe.com`, `hooks.stripe.com`, `m.stripe.network`, and images from `*.stripe.com` (the Pix QR code). Don't remove without verifying card flow.
 
 **Legal pages.** [app/termos/page.tsx](app/termos/page.tsx), [app/privacidade/page.tsx](app/privacidade/page.tsx), and [app/cancelamento/page.tsx](app/cancelamento/page.tsx) all share [app/(legal)/_components/LegalPage.tsx](app/(legal)/_components/LegalPage.tsx) which provides the typography wrapper. Linked from `<CheckoutDialog>` (privacy + terms before pay button, cancellation policy collapsible) and the global `<Footer>`. Placeholders inside `[...]` (CNPJ, razão social, foro, e-mails de DPO/contato) need to be filled before going live.
 
@@ -363,7 +365,9 @@ If you add a new server action that returns rows with decimal fields, run them t
 
 `saveBooking` drops seconds and milliseconds before writing: the unique constraints compare the exact instant, so without that two bookings for "17:00" could both be accepted.
 
-Slot conflicts are computed per-barber: `getDayBookings(barbershopId, dayStart, barberId)` returns only the taken times. `dayStart` is midnight in the browser, because the server runs in UTC and can't know the customer's day. A booking with barber A at 14:00 does NOT block barber B at 14:00 — the calendar correctly shows different availability per barber.
+Slot conflicts are computed per-barber: `getDayBookings(barbershopId, dayStart, barberId)` returns only the taken times. `dayStart` is midnight in the browser, because the server can't know the customer's time zone.
+
+**Server time zone:** `instrumentation.ts` sets it to `America/Sao_Paulo`. Server components format dates and dashboards compute "today" with the server's clock, and hosts run in UTC. A booking with barber A at 14:00 does NOT block barber B at 14:00 — the calendar correctly shows different availability per barber.
 
 ### Images
 

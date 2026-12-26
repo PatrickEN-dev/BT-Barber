@@ -1,6 +1,8 @@
+import Link from "next/link";
+
 import ErrorMessage from "@/app/_components/errors/ErrorMessage";
 
-const NoBookingsMessage = ({ reset }: IErrorProps) => (
+const NoBookingsMessage = () => (
   <section className="px-4">
     <ErrorMessage firstMessage={"Ops! Parece que você ainda não possui nenhum agendamento."} />
     <p className="mt-4 text-center">
@@ -8,9 +10,9 @@ const NoBookingsMessage = ({ reset }: IErrorProps) => (
     </p>
     <p className="mt-2 text-center">Explorar os serviços disponíveis:</p>
     <div className="flex justify-center text-center">
-      <button type="button" onClick={reset}>
+      <Link href="/" className="font-semibold text-accent hover:underline">
         Encontre um barbeiro
-      </button>
+      </Link>
     </div>
   </section>
 );

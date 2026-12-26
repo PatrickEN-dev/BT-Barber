@@ -92,6 +92,15 @@ export class FakeStripe {
     this.emit("payment_intent.succeeded", { ...intent });
   }
 
+  /** Starts a test from "already paid", without going through the checkout. */
+  createPaidIntent(amount: number) {
+    const params = new URLSearchParams({ amount: String(amount), currency: "brl" });
+    const intent = this.createIntent(params).body as Intent;
+    this.pay(intent.id);
+    this.events = [];
+    return intent;
+  }
+
   /** A declined card or an expired Pix: Stripe reports both the same way. */
   fail(id: string, message = "Your card was declined.") {
     const intent = this.mustFind(id);

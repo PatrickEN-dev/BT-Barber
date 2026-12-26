@@ -8,8 +8,8 @@ import { db } from "@/app/_lib/prisma";
  * Times already taken with a barber on one day. Anyone can call this, so it
  * returns only the times and never who booked them.
  *
- * `dayStart` is midnight in the customer's time zone. The server runs in UTC
- * and can't work it out: 21:00 in São Paulo is already the next day here.
+ * `dayStart` is midnight in the customer's time zone, which the server doesn't
+ * know: 21:00 in São Paulo is already the next day in UTC.
  */
 export const getDayBookings = async (
   barbershopId: string,

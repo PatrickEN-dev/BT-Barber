@@ -154,7 +154,7 @@ const CheckoutDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Finalizar pagamento</DialogTitle>
           <DialogDescription>

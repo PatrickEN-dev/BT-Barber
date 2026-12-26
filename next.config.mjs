@@ -14,7 +14,8 @@ const csp = [
   `script-src 'self' 'unsafe-inline' https://js.stripe.com${isDev ? " 'unsafe-eval'" : ""}`,
   `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com`,
   `font-src 'self' data: https://fonts.gstatic.com`,
-  `img-src 'self' data: blob: https://utfs.io https://picsum.photos https://fastly.picsum.photos https://images.unsplash.com https://loremflickr.com https://upload.wikimedia.org https://lh3.googleusercontent.com`,
+  // Stripe serves the Pix QR code as an image.
+  `img-src 'self' data: blob: https://utfs.io https://picsum.photos https://fastly.picsum.photos https://images.unsplash.com https://loremflickr.com https://upload.wikimedia.org https://lh3.googleusercontent.com https://*.stripe.com`,
   // Stripe API + telemetry endpoints for client-side fetches.
   `connect-src 'self' https://*.supabase.co https://*.supabase.com https://accounts.google.com https://api.stripe.com https://hooks.stripe.com https://m.stripe.network`,
   // Stripe iframes for card collection + 3DS challenges.
@@ -46,6 +47,8 @@ const securityHeaders = [
 const nextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
+  // Runs instrumentation.ts. On by default from Next 15.
+  experimental: { instrumentationHook: true },
   images: {
     remotePatterns: [
       { hostname: "utfs.io" },
