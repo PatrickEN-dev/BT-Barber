@@ -126,28 +126,31 @@ const BookingMenu = ({ barbershop }: IBookingMenuProps) => {
   };
 
   return (
-    <SheetContent className="p-0 max-h-[100vh] overflow-auto pb-4">
-      <SheetHeader className="text-left px-5 py-6 border-solid border-secondary">
-        <SheetTitle>Fazer reserva</SheetTitle>
-      </SheetHeader>
+    <>
+      <SheetContent className="p-0 max-h-[100vh] overflow-auto pb-4">
+        <SheetHeader className="text-left px-5 py-6 border-solid border-secondary">
+          <SheetTitle>Fazer reserva</SheetTitle>
+        </SheetHeader>
 
-      <div className="py-1">
-        <CalendarComponent {...{ date, setDate, handleDateClick }} />
-      </div>
+        <div className="py-1">
+          <CalendarComponent {...{ date, setDate, handleDateClick }} />
+        </div>
 
-      {date && <TimeListComponent {...{ hour, timeList, handleHourClick }} />}
+        {date && <TimeListComponent {...{ hour, timeList, handleHourClick }} />}
 
-      <div className="py-6 px-5 border-t border-solid border-secondary">
-        <ServiceCardDetails {...{ date, hour, barbershop }} />
-      </div>
+        <div className="py-6 px-5 border-t border-solid border-secondary">
+          <ServiceCardDetails {...{ date, hour, barbershop }} />
+        </div>
 
-      <SheetFooter className="px-5">
-        <Button disabled={!date || !hour || isLoading} onClick={handleBookingSubmit}>
-          {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          Confirmar reserva
-        </Button>
-      </SheetFooter>
+        <SheetFooter className="px-5">
+          <Button disabled={!date || !hour || isLoading} onClick={handleBookingSubmit}>
+            {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            Confirmar reserva
+          </Button>
+        </SheetFooter>
+      </SheetContent>
 
+      {/* Outside the sheet: saving the booking closes it, and its content unmounts. */}
       {checkoutBooking && (
         <CheckoutDialog
           open={!!checkoutBooking}
@@ -161,7 +164,7 @@ const BookingMenu = ({ barbershop }: IBookingMenuProps) => {
           returnPath="/bookings"
         />
       )}
-    </SheetContent>
+    </>
   );
 };
 
