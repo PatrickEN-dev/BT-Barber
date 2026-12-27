@@ -1391,8 +1391,10 @@ git push</code></pre>
 
       <p>
         O arquivo <code>vercel.json</code> que está no repo configura um cron
-        a cada 5 minutos batendo em <code>/api/cron/cleanup-bookings</code>.
-        Sem isso, slots abandonados pelo cliente ficam ocupados pra sempre.
+        diário batendo em <code>/api/cron/cleanup-bookings</code>. Sem isso,
+        slots abandonados pelo cliente ficam ocupados pra sempre. No plano
+        Hobby, a Vercel recusa o deploy inteiro se o cron rodar mais de uma
+        vez por dia.
       </p>
 
       <ol>
@@ -1405,7 +1407,7 @@ git push</code></pre>
         <span class="label">Você deve ver</span>
         <p>
           Uma entrada listando <code>/api/cron/cleanup-bookings</code> com
-          schedule <code>*/5 * * * *</code> (every 5 minutes) e status
+          schedule <code>0 6 * * *</code> (uma vez por dia) e status
           <strong>Active</strong>.
         </p>
       </div>

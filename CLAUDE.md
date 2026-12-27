@@ -178,7 +178,7 @@ Both `Order` (lojinha) and `Booking` (serviço) support online payment via **PIX
 **Hold cleanup** ([app/api/cron/cleanup-bookings/route.ts](app/api/cron/cleanup-bookings/route.ts)):
 - Frees bookings whose hold ended 15+ minutes ago without a confirmed payment. Closes the open PaymentIntent first (an abandoned card form stays PENDING forever).
 - Auth: `Authorization: Bearer $CRON_SECRET` header.
-- Scheduled by [vercel.json](vercel.json) every 5 minutes (`*/5 * * * *`). Vercel auto-injects `Authorization: Bearer ${CRON_SECRET}` on scheduled runs when the env var is set, so the route handler's bearer check works out of the box on Vercel. On other hosts, point any cron (cron-job.org, GitHub Actions, etc.) at `/api/cron/cleanup-bookings` with the same header.
+- Scheduled by [vercel.json](vercel.json) once a day (`0 6 * * *`, between 03:00 and 03:59 in São Paulo). **Don't make it more frequent on the Hobby plan:** Vercel rejects the whole deploy, so nothing reaches production. Until the next run, an abandoned slot stays taken. Vercel auto-injects `Authorization: Bearer ${CRON_SECRET}` on scheduled runs when the env var is set, so the route handler's bearer check works out of the box on Vercel. On other hosts, point any cron (cron-job.org, GitHub Actions, etc.) at `/api/cron/cleanup-bookings` with the same header.
 
 **UI** ([app/_components/checkout/](app/_components/checkout/)):
 - `<CheckoutDialog>` — modal with PIX/Cartão tabs. Generic over `kind: "order" | "booking"` + `targetId`. Shows the fee breakdown above the tabs by calling `quoteCheckoutFee` on open.
