@@ -17,9 +17,13 @@ export const dynamic = "force-dynamic";
  *
  * Auth: bearer token in `Authorization` header matching `CRON_SECRET`.
  *
- * Schedule: every 5 minutes via Vercel Cron (see `vercel.json`). Vercel
- * auto-injects `Authorization: Bearer ${CRON_SECRET}` on scheduled runs when
- * the env var is set, so the bearer check works out of the box.
+ * Schedule: once a day via Vercel Cron (see `vercel.json`), because the Hobby
+ * plan rejects any deploy with a more frequent cron. An abandoned slot can stay
+ * taken until the next run. To free slots sooner, use the Pro plan or call this
+ * endpoint from another scheduler.
+ *
+ * Vercel auto-injects `Authorization: Bearer ${CRON_SECRET}` on scheduled runs
+ * when the env var is set, so the bearer check works out of the box.
  *
  * Manual trigger:
  *   curl -X POST -H "Authorization: Bearer $CRON_SECRET" \
@@ -36,8 +40,8 @@ export const dynamic = "force-dynamic";
  *     longer exists.
  *
  * 15 min is generous — Stripe webhooks usually arrive in <1s. With this grace
- * period, an abandoned slot is freed within ~45min of the booking creation
- * worst-case (30min holdUntil + 15min grace + cron tick). Acceptable.
+ * period, an abandoned slot can be freed ~45min after the booking creation
+ * (30min holdUntil + 15min grace), on the next cron run.
  */
 const GRACE_MS = 15 * 60 * 1000;
 
