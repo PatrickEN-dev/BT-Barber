@@ -74,18 +74,18 @@ export const listShopBookings = async ({
     ...(barberId ? { barberId } : {}),
   };
 
-  const skip = (page - 1) * PAGE_SIZE;
+  // Cancelling the only booking of the last page removes that page.
+  const total = await db.booking.count({ where });
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const safePage = Math.min(Math.max(1, page), totalPages);
 
-  const [bookings, total] = await Promise.all([
-    db.booking.findMany({
-      where,
-      orderBy: { date: status === "past" ? "desc" : "asc" },
-      skip,
-      take: PAGE_SIZE,
-      include: includeRelations,
-    }),
-    db.booking.count({ where }),
-  ]);
+  const bookings = await db.booking.findMany({
+    where,
+    orderBy: { date: status === "past" ? "desc" : "asc" },
+    skip: (safePage - 1) * PAGE_SIZE,
+    take: PAGE_SIZE,
+    include: includeRelations,
+  });
 
   return {
     bookings: bookings.map((b) => ({
@@ -93,8 +93,8 @@ export const listShopBookings = async ({
       user: b.user,
     })),
     total,
-    page,
-    totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    page: safePage,
+    totalPages,
     perPage: PAGE_SIZE,
   };
 };

@@ -142,8 +142,26 @@ describe("getDayBookings", () => {
     await book("2099-03-10T00:00:00Z"); // 21:00 of the day before in São Paulo
     await book("2099-03-11T00:00:00Z"); // 21:00 of the selected day
 
-    expect(await getDayBookings(s.shop.id, midnightInSaoPaulo, s.barber.id)).toEqual([
-      new Date("2099-03-11T00:00:00Z"),
+    const { bookings } = await getDayBookings(s.shop.id, midnightInSaoPaulo, s.barber.id);
+    expect(bookings).toEqual([new Date("2099-03-11T00:00:00Z")]);
+  });
+
+  it("includes the barber's blocked periods that touch the day, without the reason", async () => {
+    const block = (startAt: string, endAt: string) =>
+      db.barberBlock.create({
+        data: {
+          barberId: s.barber.id,
+          startAt: new Date(startAt),
+          endAt: new Date(endAt),
+          reason: "Médico",
+        },
+      });
+    await block("2099-03-09T12:00:00Z", "2099-03-10T15:00:00Z"); // Ends on this day
+    await block("2099-03-11T03:00:00Z", "2099-03-11T15:00:00Z"); // The day after
+
+    const { blocks } = await getDayBookings(s.shop.id, midnightInSaoPaulo, s.barber.id);
+    expect(blocks).toEqual([
+      { startAt: new Date("2099-03-09T12:00:00Z"), endAt: new Date("2099-03-10T15:00:00Z") },
     ]);
   });
 });

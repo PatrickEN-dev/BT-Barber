@@ -46,7 +46,8 @@ test("a customer books a time, pays with Pix and finds the booking", async ({
   await page.getByRole("button", { name: "Visualizar" }).click();
   await expect(page).toHaveURL(/\/bookings$/);
   await expect(page.getByRole("heading", { name: "Corte" })).toBeVisible();
-  await expect(page.getByText("15:00")).toBeVisible();
+  // Exact, because the toast can still be there with the same time.
+  await expect(page.getByText("15:00", { exact: true })).toBeVisible();
 });
 
 test("going from Pix to card and back shows a Pix that can still be paid", async ({
