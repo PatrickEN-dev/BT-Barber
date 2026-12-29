@@ -10,15 +10,15 @@ export default defineConfig({
     fileParallelism: false,
     coverage: {
       provider: "v8",
-      // The code where a mistake costs money or a booking. The UI is covered
-      // by the end-to-end tests.
+      // The code where a mistake costs money or a booking, or shows someone
+      // else's data. The UI is covered by the end-to-end tests.
       include: [
-        "app/_actions/{order,payment,payout}.ts",
+        "app/_actions/{booking,order,payment,payout,product,user}.ts",
         "app/_lib/payments/**",
         "app/_lib/rateLimit.ts",
-        "app/admin/_actions/bookings.ts",
+        "app/admin/_{actions,utils}/**",
         "app/api/{cron,webhooks}/**",
-        "app/barber/_actions/bookings.ts",
+        "app/barber/_{actions,utils}/**",
         "app/barbershop/**/_actions/{saveBooking,getDayBookings}.ts",
         "app/barbershop/**/_helpers/**",
       ],
@@ -42,7 +42,8 @@ export default defineConfig({
           include: ["tests/integration/**/*.test.ts"],
           globalSetup: ["tests/support/global-setup.ts"],
           setupFiles: ["tests/support/setup-integration.ts"],
-          // Same as the server in production.
+          // Hosts run in UTC. The panel tests switch to São Paulo the way the
+          // server does, see instrumentation.ts.
           env: { TZ: "UTC" },
         },
       },

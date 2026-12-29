@@ -44,6 +44,38 @@ export const createProduct = (shop: Shop, stock: number, price = 20) =>
     data: { barbershopId: shop.shop.id, name: "Pomada", imageUrl: "/p.png", price, stock },
   });
 
+export const createColleague = async (shop: Shop, name = "Caio") => {
+  const user = await db.user.create({
+    data: { name, email: `${crypto.randomUUID()}@test.dev` },
+  });
+  const barber = await db.barber.create({
+    data: { name, barbershopId: shop.shop.id, userId: user.id },
+  });
+  return { user, barber };
+};
+
+interface BookingOptions {
+  date: Date;
+  user?: { id: string };
+  barber?: { id: string };
+  services?: { id: string }[];
+}
+
+/** A booking that is already confirmed: nothing left to pay, no hold that expires. */
+export const createBooking = (
+  shop: Shop,
+  { date, user = shop.ana, barber = shop.barber, services = [shop.haircut] }: BookingOptions
+) =>
+  db.booking.create({
+    data: {
+      date,
+      userId: user.id,
+      barberId: barber.id,
+      barbershopId: shop.shop.id,
+      services: { create: services.map(({ id }) => ({ serviceId: id })) },
+    },
+  });
+
 export const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 60 * 60 * 1000);
 
 export const stockOf = async (productId: string) =>

@@ -37,6 +37,7 @@ pnpm prisma studio                    # GUI for the DB
 - `tests/integration/` — server actions, the Stripe webhook and the cron against a **real Postgres**, in UTC like production. Only the session and the Next.js cache are mocked.
 - `tests/support/fake-stripe.ts` — an in-memory Stripe on a local port. The real SDK talks to it through `STRIPE_API_BASE` (ignored with a live key). Events are queued, so a test chooses when and in which order they arrive (`deliver`, `deliverAll`).
 - `tests/e2e/` — Playwright on the production build. `loginAs` creates a real NextAuth session in the database and sets its cookie; there is no login bypass in the app. The fake Stripe runs inside the test process on port 3101, and Stripe.js is stubbed. One worker, because the database is shared.
+- `tests/integration/panel-access.test.ts` calls every action in `app/admin/_actions` and `app/barber/_actions` as the wrong person. A new action there needs a line in its `PANELS` table, or the test fails.
 - The integration and end-to-end tests wipe every table, so they refuse a database whose name doesn't end in `_test`. They never read `DATABASE_URL` from `.env`.
 - A change to payments, bookings, stock or access control needs a test. Prefer asserting on the outcome (`stripeApi.customerBalance`, rows in the database) over which functions were called.
 
@@ -367,7 +368,7 @@ If you add a new server action that returns rows with decimal fields, run them t
 
 `saveBooking` drops seconds and milliseconds before writing: the unique constraints compare the exact instant, so without that two bookings for "17:00" could both be accepted.
 
-Slot conflicts are computed per-barber: `getDayBookings(barbershopId, dayStart, barberId)` returns only the taken times. `dayStart` is midnight in the browser, because the server can't know the customer's time zone.
+Slot conflicts are computed per-barber: `getDayBookings(barbershopId, dayStart, barberId)` returns the booked times and the barber's blocked periods, never who booked or why. `dayStart` is midnight in the browser, because the server can't know the customer's time zone.
 
 **Server time zone:** `instrumentation.ts` sets it to `America/Sao_Paulo`. Server components format dates and dashboards compute "today" with the server's clock, and hosts run in UTC. A booking with barber A at 14:00 does NOT block barber B at 14:00 — the calendar correctly shows different availability per barber.
 

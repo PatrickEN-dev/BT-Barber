@@ -81,7 +81,10 @@ export const getBarberClientDetail = async (shopId: string, clientId: string) =>
     db.booking.count({ where: { barberId: barber.id, userId: clientId } }),
   ]);
 
-  if (!client) return null;
+  // Without this, a barber could read the name and e-mail of anyone by their id.
+  // Notes stay after a cancelled booking is deleted, so they also count.
+  const isMyClient = count > 0 || notes.length > 0;
+  if (!client || !isMyClient) return null;
 
   return {
     client,

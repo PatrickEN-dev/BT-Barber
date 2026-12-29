@@ -4,18 +4,18 @@ import { useMemo } from "react";
 import useBarbershopServices from "../../_ServiceComponent/model";
 import { useLoading } from "@/app/_providers/loading";
 import { useAuthGuard } from "@/app/_hooks/useAuthGuard";
-import { getAvailableSlots } from "../../../_helpers/hours";
+import { getAvailableSlots, type BusyTimes } from "../../../_helpers/hours";
 import { setHours, setMinutes, startOfDay } from "date-fns";
 import { create } from "zustand";
 
 interface IDayBookingsStore {
-  /** Start times already taken with the selected barber. */
-  dayBookings: Date[];
-  setDayBookings: (dayBookings: Date[]) => void;
+  /** When the selected barber isn't free. */
+  dayBookings: BusyTimes;
+  setDayBookings: (dayBookings: BusyTimes) => void;
 }
 
 export const dayBookingsStore = create<IDayBookingsStore>((set) => ({
-  dayBookings: [],
+  dayBookings: { bookings: [], blocks: [] },
   setDayBookings: (dayBookings) => set({ dayBookings }),
 }));
 
